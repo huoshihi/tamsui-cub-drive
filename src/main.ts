@@ -25,6 +25,7 @@ import { EngineAudio } from './audio/engineAudio';
 import { MultiplayerManager } from './net/multiplayer';
 import { TamsuiMinimap } from './ui/minimap';
 import { CrashEffects } from './effects/crashEffects';
+import { StreetDuelSystem } from './fighter/duelSystem';
 
 // =========================================================================
 // INITIALIZE THREE.JS RENDERER & SCENE
@@ -59,6 +60,7 @@ const multiplayer = new MultiplayerManager(
   document.getElementById('nameplates-layer')!
 );
 const crashEffects = new CrashEffects(scene);
+const duel = new StreetDuelSystem(scene, route, crashEffects, audio);
 
 // =========================================================================
 // APPLICATION STATE
@@ -142,6 +144,20 @@ const raceBannerEl = document.getElementById('race-banner')!;
 const raceTimerEl = document.getElementById('race-timer')!;
 const raceProgressEl = document.getElementById('race-progress')!;
 const centerAnnounceEl = document.getElementById('center-announce')!;
+const duelHudEl = document.getElementById('duel-hud')!;
+const btnToggleFoot = document.getElementById('btn-toggle-foot')!;
+const sfP1Name = document.getElementById('sf-p1-name')!;
+const sfP1HpNum = document.getElementById('sf-p1-hp-num')!;
+const sfP1HpFill = document.getElementById('sf-p1-hp-fill')!;
+const sfP2Name = document.getElementById('sf-p2-name')!;
+const sfP2Badge = document.getElementById('sf-p2-badge')!;
+const sfP2HpNum = document.getElementById('sf-p2-hp-num')!;
+const sfP2HpFill = document.getElementById('sf-p2-hp-fill')!;
+const sfSuperFill = document.getElementById('sf-super-fill')!;
+const sfSuperPct = document.getElementById('sf-super-pct')!;
+const sfComboBox = document.getElementById('sf-combo-box')!;
+const sfComboNum = document.getElementById('sf-combo-num')!;
+const speedoClusterEl = document.getElementById('speedo-cluster')!;
 
 // Parse URL ?room=XXXX parameter so shared links auto-join the exact room!
 const urlParams = new URLSearchParams(window.location.search);
@@ -240,6 +256,7 @@ function rebuildPlayerVehicle(): void {
   physics.setSpec(spec);
   audio.setEngineType(spec.engineType);
   hudVehicleName.textContent = spec.name.split(' ')[0];
+  duel.setAccentColor(selectedColorHex);
   updateVehicleSpecUI();
   updateVehicleModeHint();
   applyLightingToVehicles();
@@ -264,6 +281,7 @@ function updateVehicleSpecUI(): void {
       selectedColorHex = sw.hex;
       selectedSecondaryHex = sw.secondary;
       playerVisual.setColor(sw.hex, sw.secondary);
+      duel.setAccentColor(sw.hex);
       updateVehicleSpecUI();
     };
     swatchesEl.appendChild(btn);
@@ -478,6 +496,91 @@ multiplayer.onPlayerExplode = (pkt) => {
   }
   appendChatMessage('🔥 耐久歸零爆炸', `${pkt.name} 載具耐久耗盡，當場炸成火球！！`);
 };
+multiplayer.onDuelHit = (pkt) => {
+  if (pkt.targetId === multiplayer.clientId && duel.active) {
+    duel.receiveLocalHit(
+      pkt.name,
+      pkt.moveName || '格鬥連擊',
+      pkt.dmg ?? 16,
+      pkt.vx ?? 6,
+      pkt.vy ?? 3,
+      pkt.vz ?? 6,
+      Boolean(pkt.isSuper),
+      multiplayer.nickname
+    );
+  }
+};
+multiplayer.onRemoteHadouken = (pkt) => {
+  if (pkt.x !== undefined && pkt.y !== undefined && pkt.z !== undefined) {
+    duel.spawnHadoukenProjectile(
+      pkt.id,
+      pkt.name,
+      new THREE.Vector3(pkt.x, pkt.y, pkt.z),
+      new THREE.Vector3(pkt.vx ?? 0, pkt.vy ?? 0, pkt.vz ?? 0),
+      Boolean(pkt.isSuper)
+    );
+    audio.playHadouken(Boolean(pkt.isSuper));
+  }
+};
+multiplayer.onDuelKo = (pkt) => {
+  appendChatMessage('🏆 街頭單挑 K.O.', `${pkt.name} 在淡水街頭擊倒了 ${pkt.targetName || '對手'}！`);
+};
+
+// Wire DuelSystem outbound events
+duel.onSendDuelHit = (tid, tname, mv, dmg, kx, ky, kz, isSup) => {
+  multiplayer.sendDuelHit(tid, tname, mv, dmg, kx, ky, kz, isSup);
+};
+duel.onSendHadouken = (p, v, isSup) => multiplayer.sendHadouken(p, v, isSup);
+duel.onSendKo = (winner, loser) => multiplayer.sendDuelKo(winner, loser);
+duel.onAnnounce = (txt, dur) => showCenterAnnounce(txt, dur);
+duel.onToast = (txt, v) => showToast(txt, v);
+duel.onShake = (amt) => (camShake = Math.max(camShake, amt));
+
+function toggleOnFootDuel(): void {
+  if (inLobby) return;
+  audio.init();
+  const sp = physics.getSpec();
+  if (!duel.active) {
+    if (sp.category === 'boat') {
+      showToast('🚤 請先靠岸或換成陸地載具／直升機降落後再下車單挑！', 'warn');
+      return;
+    }
+    if (sp.category === 'heli' && physics.state.position.y > route.estimateGroundHeight(physics.state.position) + 5) {
+      showToast('🚁 請先按 Q / Ctrl 降落至地面再下機單挑！', 'warn');
+      return;
+    }
+    physics.state.speed = 0;
+    physics.state.braking = true;
+    duel.setAccentColor(selectedColorHex);
+    duel.enterOnFoot(physics.state.position, physics.state.yaw);
+    if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
+    duelHudEl.classList.remove('hidden');
+    speedoClusterEl.classList.add('hidden');
+    hpPanelEl.classList.add('hidden');
+    vehicleModeHintEl.classList.add('hidden');
+    document.querySelector('.mode-controls')?.classList.add('hidden');
+    btnToggleFoot.textContent = '🏍️ 回到車上 (F)';
+    showToast('🥊 已下車進入「快打旋風街頭單挑模式」！按 V 召喚 AI 或找同房車友開打！', 'ok');
+  } else {
+    duel.exitToVehicle();
+    if (playerVisual.riderGroup) playerVisual.riderGroup.visible = cameraMode !== 'cockpit';
+    duelHudEl.classList.add('hidden');
+    speedoClusterEl.classList.remove('hidden');
+    hpPanelEl.classList.remove('hidden');
+    document.querySelector('.mode-controls')?.classList.remove('hidden');
+    updateVehicleModeHint();
+    btnToggleFoot.textContent = '🥊 下車單挑 (F)';
+    snapChaseCamera();
+    showToast('🏍️ 已回到座駕，繼續飆車！', 'info');
+  }
+  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true, {
+    active: duel.active,
+    pos: duel.pos,
+    yaw: duel.yaw,
+    action: duel.action,
+    hp: duel.hp,
+  });
+}
 
 // =========================================================================
 // RACE / TIME TRIAL LOGIC
@@ -516,6 +619,30 @@ window.addEventListener('keydown', (e) => {
   keys.add(code);
 
   if (inLobby) return;
+  if (code === 'KeyF') {
+    toggleOnFootDuel();
+    return;
+  }
+  if (duel.active) {
+    if (code === 'KeyJ') duel.triggerPunch();
+    if (code === 'KeyK') duel.triggerKick();
+    if (code === 'KeyU') duel.triggerShoryuken();
+    if (code === 'KeyI') duel.triggerHadouken();
+    if (code === 'KeyO') duel.triggerSuperArt();
+    if (code === 'KeyV') {
+      if (duel.isAiActive()) {
+        duel.dismissAiRival();
+        showToast('🤖 已結束 AI 挑戰', 'info');
+      } else {
+        duel.spawnAiRival();
+      }
+    }
+    if (code === 'KeyG') {
+      toggleOnFootDuel();
+      openGarage();
+    }
+    return;
+  }
   if (code === 'KeyC') cycleCamera();
   if (code === 'KeyL') {
     physics.state.lightsOn = !physics.state.lightsOn;
@@ -622,6 +749,7 @@ function cycleCamera(): void {
 }
 
 function openGarage(): void {
+  if (duel.active) toggleOnFootDuel();
   inLobby = true;
   orbitYaw = -2.32;
   orbitPitch = 0.20;
@@ -682,6 +810,21 @@ document.querySelectorAll('.spawn-btn').forEach((btn) => {
 });
 
 document.getElementById('btn-start-drive')!.addEventListener('click', enterStreet);
+document.getElementById('btn-toggle-foot')!.addEventListener('click', toggleOnFootDuel);
+document.getElementById('sf-btn-punch')!.addEventListener('click', () => duel.triggerPunch());
+document.getElementById('sf-btn-kick')!.addEventListener('click', () => duel.triggerKick());
+document.getElementById('sf-btn-shoryuken')!.addEventListener('click', () => duel.triggerShoryuken());
+document.getElementById('sf-btn-hadouken')!.addEventListener('click', () => duel.triggerHadouken());
+document.getElementById('sf-btn-super')!.addEventListener('click', () => duel.triggerSuperArt());
+document.getElementById('sf-btn-board')!.addEventListener('click', toggleOnFootDuel);
+document.getElementById('sf-btn-ai')!.addEventListener('click', () => {
+  if (duel.isAiActive()) {
+    duel.dismissAiRival();
+    showToast('🤖 已結束 AI 單挑', 'info');
+  } else {
+    duel.spawnAiRival();
+  }
+});
 document.getElementById('btn-copy-link')!.addEventListener('click', copyInviteLink);
 document.getElementById('btn-hud-copy')!.addEventListener('click', copyInviteLink);
 document.getElementById('btn-cam-cycle')!.addEventListener('click', cycleCamera);
@@ -741,10 +884,57 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+let duelCamYaw = 0;
+
 function updateCamera(dt: number, elapsed: number): void {
   const st = physics.state;
   const spec = getVehicleSpec(selectedVehicleId);
   const isMoto = spec.category === 'moto';
+
+  // CINEMATIC STREET FIGHTER 2.5D SIDE-DUEL / ON-FOOT CAMERA!
+  if (!inLobby && duel.active) {
+    const snap = duel.getHudSnapshot(multiplayer.nickname, multiplayer.peers);
+    if (snap.hasOpponent && snap.p2Pos) {
+      // Classic Street Fighter side-perpendicular arena camera framing BOTH fighters cleanly!
+      const mid = new THREE.Vector3().addVectors(duel.pos, snap.p2Pos).multiplyScalar(0.5);
+      const axis = new THREE.Vector3().subVectors(snap.p2Pos, duel.pos);
+      const sep = Math.max(3.5, Math.min(20, Math.hypot(axis.x, axis.z)));
+      const dirX = axis.x / (Math.hypot(axis.x, axis.z) || 1);
+      const dirZ = axis.z / (Math.hypot(axis.x, axis.z) || 1);
+      // Perpendicular side vector
+      const sideX = -dirZ;
+      const sideZ = dirX;
+      const camDist = 5.4 + sep * 0.65;
+      const desired = new THREE.Vector3(mid.x + sideX * camDist, mid.y + 2.55, mid.z + sideZ * camDist);
+      const lookTgt = new THREE.Vector3(mid.x, mid.y + 1.25, mid.z);
+
+      camCurrentPos.lerp(desired, Math.min(1, dt * 7.5));
+      camCurrentLook.lerp(lookTgt, Math.min(1, dt * 10));
+      duelCamYaw = Math.atan2(lookTgt.x - camCurrentPos.x, lookTgt.z - camCurrentPos.z);
+    } else {
+      // Free walking on-foot over-the-shoulder view
+      const backX = -Math.sin(duel.yaw);
+      const backZ = -Math.cos(duel.yaw);
+      const desired = new THREE.Vector3(duel.pos.x + backX * 4.8, duel.pos.y + 2.35, duel.pos.z + backZ * 4.8);
+      const lookTgt = new THREE.Vector3(duel.pos.x + Math.sin(duel.yaw) * 3.5, duel.pos.y + 1.35, duel.pos.z + Math.cos(duel.yaw) * 3.5);
+      camCurrentPos.lerp(desired, Math.min(1, dt * 8));
+      camCurrentLook.lerp(lookTgt, Math.min(1, dt * 10));
+      duelCamYaw = duel.yaw;
+    }
+
+    if (camShake > 0.005) {
+      const sx = (Math.random() - 0.5) * camShake * 0.8;
+      const sy = (Math.random() - 0.5) * camShake * 0.65;
+      camera.position.set(camCurrentPos.x + sx, camCurrentPos.y + sy, camCurrentPos.z + sx * 0.5);
+      camShake = Math.max(0, camShake - dt * 3.2);
+    } else {
+      camera.position.copy(camCurrentPos);
+    }
+    camera.lookAt(camCurrentLook);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 52, Math.min(1, dt * 6));
+    camera.updateProjectionMatrix();
+    return;
+  }
 
   if (inLobby) {
     if (!isDraggingCanvas) {
@@ -1010,11 +1200,11 @@ function animate(): void {
   scenery.update(elapsed, dt);
   traffic.update(dt, physics.state.position, physics.state.s, physics.state.lateralOffset);
 
-  // 2. Update local vehicle physics, durability HP, explosions & online player ramming!
+  // 2. Update local vehicle physics OR Street Fighter on-foot combat!
   const input = readInput();
   const prevS = physics.state.s;
   const spec = physics.getSpec();
-  if (!inLobby) {
+  if (!inLobby && !duel.active) {
     const physRes = physics.update(dt, input, route, traffic.agents, elapsed);
     if (physRes.justExploded) {
       triggerLocalExplosion('耐久值歸零，當場炸成火球！！');
@@ -1067,12 +1257,30 @@ function animate(): void {
       }
     }
   }
+
+  // Update Street Fighter on-foot duel system & Hadouken projectiles!
+  const duelForward = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const duelRight = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+  duel.update(
+    dt,
+    elapsed,
+    {
+      forward: duelForward,
+      right: duelRight,
+      jump: keys.has('Space'),
+      block: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyB'),
+    },
+    multiplayer.clientId,
+    multiplayer.nickname,
+    multiplayer.peers,
+    duelCamYaw
+  );
   crashEffects.update(dt);
 
   // 3. Apply physics state to local 3D vehicle visual (including Helicopter Rotors!)
   const st = physics.state;
   if (playerVisual.riderGroup && !inLobby) {
-    playerVisual.riderGroup.visible = st.airborne || cameraMode !== 'cockpit';
+    playerVisual.riderGroup.visible = !duel.active && (st.airborne || cameraMode !== 'cockpit');
   }
   playerVisual.root.position.copy(st.position);
   playerVisual.root.rotation.set(0, st.yaw, 0);
@@ -1104,13 +1312,19 @@ function animate(): void {
     playerVisual.headlightSpot.intensity = st.lightsOn ? (timeOfDay === 'night' ? 95 : 28) : 0;
   }
 
-  // 4. Engine / exhaust / wind / horn audio
-  audio.update(st.rpm, input.throttle, st.speed, st.hornOn, !inLobby);
+  // 4. Engine / exhaust / wind / horn audio (idle off while on foot!)
+  audio.update(st.rpm, input.throttle, st.speed, st.hornOn, !inLobby && !duel.active);
 
-  // 5. Multiplayer sync & remote player rendering
-  multiplayer.broadcastState(st, selectedVehicleId, selectedColorHex, selectedSecondaryHex);
+  // 5. Multiplayer sync (vehicle + parked vehicle + on-foot Street Fighter!)
+  multiplayer.broadcastState(st, selectedVehicleId, selectedColorHex, selectedSecondaryHex, false, {
+    active: duel.active,
+    pos: duel.pos,
+    yaw: duel.yaw,
+    action: duel.action,
+    hp: duel.hp,
+  });
   updateCamera(dt, elapsed);
-  multiplayer.update(dt, camera, st.position, !inLobby);
+  multiplayer.update(dt, camera, duel.active ? duel.pos : st.position, !inLobby);
 
   // 6. Environment update (water shimmer, Lover's Bridge LEDs, sun shadow anchor)
   env.update(elapsed, camera.position);
@@ -1198,7 +1412,28 @@ function animate(): void {
       if (multiplayer.peers.size > 0) renderPlayerList();
     }
 
-    minimap.render(st.position, st.yaw, signals, multiplayer.peers);
+    // Update Street Fighter Arcade 1v1 Duel HUD when on foot!
+    if (duel.active) {
+      const snap = duel.getHudSnapshot(multiplayer.nickname, multiplayer.peers);
+      sfP1Name.textContent = snap.p1Name;
+      sfP1HpNum.textContent = String(Math.round(snap.p1Hp));
+      sfP1HpFill.style.width = `${Math.max(0, snap.p1Hp)}%`;
+      sfP2Name.textContent = snap.p2Name;
+      sfP2Badge.textContent = snap.p2IsAi ? 'CPU' : '2P';
+      sfP2HpNum.textContent = snap.hasOpponent ? String(Math.round(snap.p2Hp)) : '--';
+      sfP2HpFill.style.width = `${snap.hasOpponent ? Math.max(0, snap.p2Hp) : 0}%`;
+      sfSuperFill.style.width = `${Math.round(snap.p1Super)}%`;
+      sfSuperFill.classList.toggle('ready', snap.p1Super >= 100);
+      sfSuperPct.textContent = snap.p1Super >= 100 ? 'MAX!' : `${Math.floor(snap.p1Super)}%`;
+      if (snap.p1Combo >= 2) {
+        sfComboBox.classList.remove('hidden');
+        sfComboNum.textContent = String(snap.p1Combo);
+      } else {
+        sfComboBox.classList.add('hidden');
+      }
+    }
+
+    minimap.render(duel.active ? duel.pos : st.position, duel.active ? duel.yaw : st.yaw, signals, multiplayer.peers);
   }
 
   renderer.render(scene, camera);

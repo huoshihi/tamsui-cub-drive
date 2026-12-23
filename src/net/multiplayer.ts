@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  FighterAction,
   RemotePlayerPacket,
   RoomChatPacket,
   VehicleId,
@@ -8,7 +9,16 @@ import {
 } from '../types';
 import { getVehicleSpec } from '../config/vehicles';
 import { buildPlayableVehicle } from '../vehicles/carBuilder';
+import { buildFighterModel, FighterRig } from '../fighter/fighterBuilder';
 import { MqttWsClient, MqttStatus } from './mqttWsClient';
+
+export interface LocalFighterSyncState {
+  active: boolean;
+  pos: THREE.Vector3;
+  yaw: number;
+  action: FighterAction;
+  hp: number;
+}
 
 export interface RemotePeer {
   id: string;
@@ -17,7 +27,16 @@ export interface RemotePeer {
   color: string;
   secondary?: string;
   visual: VehicleVisual;
-  // Interpolated display transform
+  fighterRig: FighterRig;
+  onFoot: boolean;
+  fighterPos: THREE.Vector3;
+  fighterTargetPos: THREE.Vector3;
+  fighterYaw: number;
+  fighterTargetYaw: number;
+  fighterAct: FighterAction;
+  fighterActElapsed: number;
+  fighterHp: number;
+  // Interpolated vehicle display transform
   pos: THREE.Vector3;
   targetPos: THREE.Vector3;
   yaw: number;
@@ -73,6 +92,9 @@ export class MultiplayerManager {
   public onRaceStart?: (startAt: number, initiator: string) => void;
   public onPlayerHit?: (pkt: RoomChatPacket) => void;
   public onPlayerExplode?: (pkt: RoomChatPacket) => void;
+  public onDuelHit?: (pkt: RoomChatPacket) => void;
+  public onRemoteHadouken?: (pkt: RoomChatPacket) => void;
+  public onDuelKo?: (pkt: RoomChatPacket) => void;
 
   constructor(scene: THREE.Scene, nameplateLayer: HTMLElement) {
     this.scene = scene;
@@ -139,11 +161,11 @@ export class MultiplayerManager {
     veh: VehicleId,
     color: string,
     secondary: string | undefined,
-    force = false
+    force = false,
+    fighter?: LocalFighterSyncState
   ): void {
     const now = performance.now();
-    // 26 Hz silky smooth sync while flying/tumbling through the sky, 16 Hz normal driving!
-    const intervalMs = phys.airborne ? 38 : 62;
+    const intervalMs = phys.airborne || fighter?.active ? 38 : 62;
     if (!force && now - this.lastSendMs < intervalMs) return;
     this.lastSendMs = now;
 
@@ -167,10 +189,81 @@ export class MultiplayerManager {
       air: phys.airborne ? 1 : 0,
       hp: Math.round((phys.hp / Math.max(1, phys.maxHp)) * 100),
       dead: phys.destroyed ? 1 : 0,
+      foot: fighter?.active ? 1 : 0,
+      fx: fighter?.active ? Math.round(fighter.pos.x * 100) / 100 : undefined,
+      fy: fighter?.active ? Math.round(fighter.pos.y * 100) / 100 : undefined,
+      fz: fighter?.active ? Math.round(fighter.pos.z * 100) / 100 : undefined,
+      fyaw: fighter?.active ? Math.round(fighter.yaw * 1000) / 1000 : undefined,
+      act: fighter?.active ? fighter.action : undefined,
+      fhp: fighter?.active ? Math.round(fighter.hp) : undefined,
       t: Date.now(),
     };
 
     const topic = `${TOPIC_PREFIX}/${this.roomCode}/state/${this.clientId}`;
+    const raw = JSON.stringify(pkt);
+    this.mqtt.publish(topic, raw);
+    this.bc?.postMessage({ topic, payload: raw });
+  }
+
+  public sendDuelHit(
+    targetId: string,
+    targetName: string,
+    moveName: string,
+    dmg: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    isSuper: boolean
+  ): void {
+    const pkt: RoomChatPacket = {
+      type: 'duel-hit',
+      id: this.clientId,
+      name: this.nickname,
+      targetId,
+      targetName,
+      moveName,
+      dmg: Math.round(dmg),
+      vx: Math.round(vx * 100) / 100,
+      vy: Math.round(vy * 100) / 100,
+      vz: Math.round(vz * 100) / 100,
+      isSuper,
+      t: Date.now(),
+    };
+    const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
+    const raw = JSON.stringify(pkt);
+    this.mqtt.publish(topic, raw);
+    this.bc?.postMessage({ topic, payload: raw });
+  }
+
+  public sendHadouken(pos: THREE.Vector3, vel: THREE.Vector3, isSuper: boolean): void {
+    const pkt: RoomChatPacket = {
+      type: 'hadouken',
+      id: this.clientId,
+      name: this.nickname,
+      x: Math.round(pos.x * 100) / 100,
+      y: Math.round(pos.y * 100) / 100,
+      z: Math.round(pos.z * 100) / 100,
+      vx: Math.round(vel.x * 100) / 100,
+      vy: Math.round(vel.y * 100) / 100,
+      vz: Math.round(vel.z * 100) / 100,
+      isSuper,
+      t: Date.now(),
+    };
+    const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
+    const raw = JSON.stringify(pkt);
+    this.mqtt.publish(topic, raw);
+    this.bc?.postMessage({ topic, payload: raw });
+  }
+
+  public sendDuelKo(winnerName: string, loserName: string): void {
+    const pkt: RoomChatPacket = {
+      type: 'duel-ko',
+      id: this.clientId,
+      name: winnerName,
+      targetName: loserName,
+      t: Date.now(),
+    };
+    const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
     const raw = JSON.stringify(pkt);
     this.mqtt.publish(topic, raw);
     this.bc?.postMessage({ topic, payload: raw });
@@ -285,6 +378,12 @@ export class MultiplayerManager {
           this.onPlayerHit?.(ev);
         } else if (ev.type === 'explode') {
           this.onPlayerExplode?.(ev);
+        } else if (ev.type === 'duel-hit') {
+          this.onDuelHit?.(ev);
+        } else if (ev.type === 'hadouken') {
+          this.onRemoteHadouken?.(ev);
+        } else if (ev.type === 'duel-ko') {
+          this.onDuelKo?.(ev);
         } else {
           this.onChatMessage?.(ev);
         }
@@ -304,6 +403,10 @@ export class MultiplayerManager {
       if (visual.headlightSpot) visual.headlightSpot.intensity = 0;
       this.scene.add(visual.root);
 
+      const fighterRig = buildFighterModel(pkt.col, true);
+      fighterRig.root.visible = pkt.foot === 1;
+      this.scene.add(fighterRig.root);
+
       const tag = document.createElement('div');
       tag.className = 'peer-tag';
       this.nameplateLayer.appendChild(tag);
@@ -315,6 +418,15 @@ export class MultiplayerManager {
         color: pkt.col,
         secondary: pkt.sec,
         visual,
+        fighterRig,
+        onFoot: pkt.foot === 1,
+        fighterPos: new THREE.Vector3(pkt.fx ?? pkt.x, pkt.fy ?? pkt.y, pkt.fz ?? pkt.z),
+        fighterTargetPos: new THREE.Vector3(pkt.fx ?? pkt.x, pkt.fy ?? pkt.y, pkt.fz ?? pkt.z),
+        fighterYaw: pkt.fyaw ?? pkt.yaw,
+        fighterTargetYaw: pkt.fyaw ?? pkt.yaw,
+        fighterAct: pkt.act ?? 'idle',
+        fighterActElapsed: 0,
+        fighterHp: pkt.fhp ?? 100,
         pos: new THREE.Vector3(pkt.x, pkt.y, pkt.z),
         targetPos: new THREE.Vector3(pkt.x, pkt.y, pkt.z),
         yaw: pkt.yaw,
@@ -373,6 +485,23 @@ export class MultiplayerManager {
       peer.airborne = pkt.air === 1;
       peer.hp = pkt.hp ?? 100;
       peer.dead = pkt.dead === 1;
+      const nowFoot = pkt.foot === 1;
+      if (nowFoot && !peer.onFoot && pkt.fx !== undefined && pkt.fy !== undefined && pkt.fz !== undefined) {
+        peer.fighterPos.set(pkt.fx, pkt.fy, pkt.fz);
+      }
+      peer.onFoot = nowFoot;
+      peer.fighterRig.root.visible = nowFoot;
+      if (peer.visual.riderGroup) peer.visual.riderGroup.visible = !nowFoot;
+      if (nowFoot && pkt.fx !== undefined && pkt.fy !== undefined && pkt.fz !== undefined) {
+        peer.fighterTargetPos.set(pkt.fx, pkt.fy, pkt.fz);
+        peer.fighterTargetYaw = pkt.fyaw ?? peer.fighterTargetYaw;
+        const nextAct = pkt.act ?? 'idle';
+        if (nextAct !== peer.fighterAct) {
+          peer.fighterAct = nextAct;
+          peer.fighterActElapsed = 0;
+        }
+        peer.fighterHp = pkt.fhp ?? 100;
+      }
       peer.lastSeen = now;
     }
   }
@@ -433,26 +562,46 @@ export class MultiplayerManager {
         hm.emissiveIntensity = peer.lightsOn ? 2.4 : 0.35;
       }
 
-      // Project floating HTML nameplate right above the remote player's helmet/roof!
+      // Animate remote on-foot Street Fighter rig smoothly!
+      if (peer.onFoot) {
+        const fLerp = Math.min(1, dt * 16);
+        peer.fighterPos.lerp(peer.fighterTargetPos, fLerp);
+        peer.fighterYaw += shortestAngleDiff(peer.fighterYaw, peer.fighterTargetYaw) * fLerp;
+        peer.fighterActElapsed += dt;
+        peer.fighterRig.root.position.copy(peer.fighterPos);
+        peer.fighterRig.root.rotation.y = peer.fighterYaw;
+        const estDur = peer.fighterAct === 'shoryuken' || peer.fighterAct === 'super' ? 0.65 : 0.4;
+        peer.fighterRig.applyPose(peer.fighterAct, Math.min(1, peer.fighterActElapsed / estDur), now * 0.001);
+      }
+
+      // Project floating HTML nameplate above fighter (if on foot) or vehicle!
       if (!showNameplates) {
         peer.nameplateEl.style.display = 'none';
         continue;
       }
 
-      projVec.copy(peer.pos);
-      projVec.y += getVehicleSpec(peer.veh).category === 'heli' ? 4.2 : 2.35;
+      projVec.copy(peer.onFoot ? peer.fighterPos : peer.pos);
+      projVec.y += peer.onFoot ? 2.15 : getVehicleSpec(peer.veh).category === 'heli' ? 4.2 : 2.35;
       projVec.project(camera);
 
-      const dist = Math.round(localPos.distanceTo(peer.pos));
+      const dist = Math.round(localPos.distanceTo(peer.onFoot ? peer.fighterPos : peer.pos));
       if (projVec.z < 1 && projVec.z > -1 && dist < 850) {
         const sx = (projVec.x * 0.5 + 0.5) * w;
         const sy = (-projVec.y * 0.5 + 0.5) * h;
         peer.nameplateEl.style.display = 'flex';
         peer.nameplateEl.style.left = `${sx}px`;
         peer.nameplateEl.style.top = `${sy}px`;
-        const shortVeh = getVehicleSpec(peer.veh).name.split(' ')[0];
-        const hornIcon = peer.hornOn ? ' 📯' : '';
-        const statusBadge = peer.dead ? ' 💥爆炸!' : peer.airborne ? ' 🚀飛天!' : peer.hp < 98 ? ` ❤️${peer.hp}%` : '';
+        const shortVeh = peer.onFoot ? '🥊單挑中' : getVehicleSpec(peer.veh).name.split(' ')[0];
+        const hornIcon = peer.hornOn && !peer.onFoot ? ' 📯' : '';
+        const statusBadge = peer.onFoot
+          ? ` ❤️${peer.fighterHp}`
+          : peer.dead
+          ? ' 💥爆炸!'
+          : peer.airborne
+          ? ' 🚀飛天!'
+          : peer.hp < 98
+          ? ` ❤️${peer.hp}%`
+          : '';
         peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}${statusBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
       } else {
         peer.nameplateEl.style.display = 'none';
@@ -464,6 +613,7 @@ export class MultiplayerManager {
         const p = this.peers.get(id);
         if (p) {
           this.scene.remove(p.visual.root);
+          this.scene.remove(p.fighterRig.root);
           p.nameplateEl.remove();
           this.peers.delete(id);
         }
@@ -475,6 +625,7 @@ export class MultiplayerManager {
   private clearAllPeers(): void {
     for (const peer of this.peers.values()) {
       this.scene.remove(peer.visual.root);
+      this.scene.remove(peer.fighterRig.root);
       peer.nameplateEl.remove();
     }
     this.peers.clear();

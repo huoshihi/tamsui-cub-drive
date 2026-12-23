@@ -120,6 +120,21 @@ export interface VehiclePhysicsState {
   lateralOffset: number;
 }
 
+export type FighterAction =
+  | 'idle'
+  | 'walk'
+  | 'jump'
+  | 'block'
+  | 'punch1'
+  | 'punch2'
+  | 'punch3'
+  | 'kick'
+  | 'shoryuken'
+  | 'hadouken'
+  | 'super'
+  | 'hurt'
+  | 'ko';
+
 export interface RemotePlayerPacket {
   id: string;
   name: string;
@@ -140,11 +155,19 @@ export interface RemotePlayerPacket {
   air?: number;
   hp?: number;
   dead?: number;
+  // On-foot Street Fighter duel sync
+  foot?: number;
+  fx?: number;
+  fy?: number;
+  fz?: number;
+  fyaw?: number;
+  act?: FighterAction;
+  fhp?: number;
   t: number;
 }
 
 export interface RoomChatPacket {
-  type: 'chat' | 'race-start' | 'race-finish' | 'hit' | 'explode';
+  type: 'chat' | 'race-start' | 'race-finish' | 'hit' | 'explode' | 'duel-hit' | 'hadouken' | 'duel-ko';
   id: string;
   name: string;
   text?: string;
@@ -160,6 +183,8 @@ export interface RoomChatPacket {
   sz?: number;
   power?: number;
   dmg?: number;
+  moveName?: string;
+  isSuper?: boolean;
   x?: number;
   y?: number;
   z?: number;

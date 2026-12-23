@@ -218,6 +218,129 @@ export class EngineAudio {
     roar.stop(now + 1.6);
   }
 
+  // =========================================================================
+  // STREET FIGHTER ARCADE COMBAT SFX!
+  // =========================================================================
+  public playFightWhoosh(pitch = 1.0): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(900 * pitch, now);
+    flt.frequency.exponentialRampToValueAtTime(280 * pitch, now + 0.14);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.35, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.16);
+  }
+
+  public playFightHit(heavy: boolean, superArt = false): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+    const punch = this.ctx.createOscillator();
+    const pg = this.ctx.createGain();
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(superArt ? 240 : heavy ? 190 : 260, now);
+    punch.frequency.exponentialRampToValueAtTime(42, now + (superArt ? 0.34 : 0.14));
+    pg.gain.setValueAtTime(superArt ? 1.4 : heavy ? 0.95 : 0.65, now);
+    pg.gain.exponentialRampToValueAtTime(0.001, now + (superArt ? 0.36 : 0.16));
+    punch.connect(pg);
+    pg.connect(this.masterGain);
+    punch.start(now);
+    punch.stop(now + 0.38);
+
+    const slap = this.ctx.createBufferSource();
+    slap.buffer = this.noiseBuf;
+    const sf = this.ctx.createBiquadFilter();
+    sf.type = 'highpass';
+    sf.frequency.value = 1100;
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(heavy ? 0.85 : 0.5, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    slap.connect(sf);
+    sf.connect(sg);
+    sg.connect(this.masterGain);
+    slap.start(now);
+    slap.stop(now + 0.14);
+  }
+
+  public playGuardClang(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(1180, now);
+    o.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+    g.gain.setValueAtTime(0.42, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    o.connect(g);
+    g.connect(this.masterGain);
+    o.start(now);
+    o.stop(now + 0.16);
+  }
+
+  public playHadouken(isSuper: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(isSuper ? 180 : 260, now);
+    o.frequency.exponentialRampToValueAtTime(isSuper ? 980 : 720, now + 0.22);
+    o.frequency.exponentialRampToValueAtTime(180, now + 0.55);
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = isSuper ? 2400 : 1600;
+    g.gain.setValueAtTime(isSuper ? 0.95 : 0.55, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    o.connect(flt);
+    flt.connect(g);
+    g.connect(this.masterGain);
+    o.start(now);
+    o.stop(now + 0.6);
+  }
+
+  public playShoryuken(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(160, now);
+    o.frequency.exponentialRampToValueAtTime(840, now + 0.38);
+    g.gain.setValueAtTime(0.62, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    o.connect(g);
+    g.connect(this.masterGain);
+    o.start(now);
+    o.stop(now + 0.45);
+  }
+
+  public playKoGong(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    for (const freq of [110, 164.8, 220]) {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(freq, now);
+      o.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 1.4);
+      g.gain.setValueAtTime(0.55, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+      o.connect(g);
+      g.connect(this.masterGain);
+      o.start(now);
+      o.stop(now + 1.55);
+    }
+  }
+
   public update(rpm: number, throttle: number, speedMs: number, hornOn: boolean, active: boolean): void {
     if (!this.initialized || !this.ctx || !this.oscPrimary || !this.oscSub || !this.engineFilter || !this.engineGain || !this.windGain) {
       return;

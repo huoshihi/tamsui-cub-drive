@@ -92,8 +92,8 @@
         <div class="controls-mini">
           <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動 · <kbd>Shift</kbd> 渦輪衝刺</div>
           <div><kbd>Space</kbd> 煞車／<strong>直升機爬升</strong> · <kbd>Q</kbd>/<kbd>Ctrl</kbd> <strong>直升機下降</strong></div>
-          <div><kbd>C</kbd> 視角 · <kbd>L</kbd> 燈／探照燈 · <kbd>H</kbd> 喇叭 · <kbd>G</kbd> 換載具</div>
-          <div>💥 <strong>耐久值歸零會當場爆炸！高速撞擊同房玩家可撞飛＆扣血！</strong></div>
+          <div><kbd>C</kbd> 視角 · <kbd>L</kbd> 燈 · <kbd>F</kbd> <strong>下車單挑（快打旋風模式！）</strong> · <kbd>G</kbd> 換載具</div>
+          <div>🥊 <strong>下車後：[J]連拳 [K]旋風踢 [U]昇龍拳 [I]波動拳 [O]超必殺 [V]召喚AI！</strong></div>
         </div>
 
         <button id="btn-start-drive" class="btn-primary">
@@ -118,6 +118,7 @@
       </div>
 
       <div class="mode-controls">
+        <button id="btn-toggle-foot" class="hud-chip fight-chip">🥊 下車單挑 (F)</button>
         <button id="btn-start-race" class="hud-chip">🏁 14KM 雙橋環河大賽</button>
         <button id="btn-time-cycle" class="hud-chip">🌅 夕陽</button>
         <button id="btn-cam-cycle" class="hud-chip">🎥 追尾視角</button>
@@ -179,6 +180,60 @@
 
     <!-- Center Countdown / Event Banner -->
     <div id="center-announce" class="center-announce hidden"></div>
+
+    <!-- STREET FIGHTER ARCADE 1v1 DUEL HUD (shown while on foot!) -->
+    <div id="duel-hud" class="duel-hud hidden">
+      <div class="sf-top-bar">
+        <div class="sf-fighter-side sf-p1">
+          <div class="sf-name-row">
+            <span class="sf-badge p1">1P</span>
+            <span id="sf-p1-name" class="sf-name">淡江騎士</span>
+            <span id="sf-p1-hp-num" class="sf-hp-num">100</span>
+          </div>
+          <div class="sf-hp-outer">
+            <div id="sf-p1-hp-fill" class="sf-hp-fill p1" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div class="sf-ko-emblem">K.O.</div>
+
+        <div class="sf-fighter-side sf-p2">
+          <div class="sf-name-row right">
+            <span id="sf-p2-hp-num" class="sf-hp-num">100</span>
+            <span id="sf-p2-name" class="sf-name">等待對手</span>
+            <span id="sf-p2-badge" class="sf-badge p2">2P</span>
+          </div>
+          <div class="sf-hp-outer right">
+            <div id="sf-p2-hp-fill" class="sf-hp-fill p2" style="width:100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="sf-combo-box" class="sf-combo-box hidden">
+        <div id="sf-combo-num" class="sf-combo-num">3</div>
+        <div class="sf-combo-label">HITS COMBO!</div>
+      </div>
+
+      <div class="sf-bottom-dock glass-pill">
+        <div class="sf-super-row">
+          <span class="sf-super-label">⚡ SUPER 氣力</span>
+          <div class="sf-super-track">
+            <div id="sf-super-fill" class="sf-super-fill" style="width:40%"></div>
+          </div>
+          <span id="sf-super-pct" class="sf-super-pct">40%</span>
+        </div>
+        <div class="sf-move-btns">
+          <button class="sf-btn" id="sf-btn-punch"><kbd>J</kbd> 連拳</button>
+          <button class="sf-btn" id="sf-btn-kick"><kbd>K</kbd> 旋風踢</button>
+          <button class="sf-btn hot" id="sf-btn-shoryuken"><kbd>U</kbd> 昇龍拳</button>
+          <button class="sf-btn cyan" id="sf-btn-hadouken"><kbd>I</kbd> 波動拳</button>
+          <button class="sf-btn super" id="sf-btn-super"><kbd>O</kbd> 超必殺</button>
+          <button class="sf-btn" id="sf-btn-ai"><kbd>V</kbd> 召喚AI單挑</button>
+          <button class="sf-btn back" id="sf-btn-board"><kbd>F</kbd> 上車</button>
+        </div>
+        <div class="sf-sub-hint">WASD 走位 · Space 跳躍 · Shift 格擋防禦（減傷 75%）· 同房好友按 F 下車即自動進入 1v1 單挑！</div>
+      </div>
+    </div>
 
     <!-- Bottom Left: Live Tamsui Minimap -->
     <div class="hud-bottom-left">

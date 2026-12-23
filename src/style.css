@@ -607,6 +607,237 @@ kbd {
   border-color: #fb923c;
 }
 
+.hud-chip.fight-chip {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.72), rgba(234, 88, 12, 0.65));
+  border-color: rgba(251, 191, 36, 0.75);
+  color: #fff;
+}
+
+/* ============ STREET FIGHTER ARCADE 1v1 DUEL HUD ============ */
+.duel-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+}
+
+.sf-top-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, 54vw);
+  display: grid;
+  grid-template-columns: 1fr 72px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(10, 13, 22, 0.84);
+  backdrop-filter: blur(12px);
+  border: 2px solid rgba(251, 191, 36, 0.6);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+
+.sf-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.sf-name-row.right {
+  justify-content: flex-end;
+}
+
+.sf-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.sf-badge.p1 { background: #0284c7; color: #fff; }
+.sf-badge.p2 { background: #dc2626; color: #fff; }
+
+.sf-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sf-hp-num {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde047;
+  margin-left: auto;
+}
+
+.sf-name-row.right .sf-hp-num {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.sf-hp-outer {
+  height: 18px;
+  border-radius: 6px;
+  background: #3f0e12;
+  border: 2px solid #f8fafc;
+  overflow: hidden;
+  transform: skewX(-14deg);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.sf-hp-outer.right {
+  transform: skewX(14deg);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sf-hp-fill {
+  height: 100%;
+  transition: width 0.14s ease;
+}
+
+.sf-hp-fill.p1 {
+  background: linear-gradient(90deg, #ef4444, #f59e0b 35%, #facc15 100%);
+}
+
+.sf-hp-fill.p2 {
+  background: linear-gradient(270deg, #ef4444, #f59e0b 35%, #facc15 100%);
+}
+
+.sf-ko-emblem {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 900;
+  font-style: italic;
+  color: #fef08a;
+  background: linear-gradient(180deg, #dc2626, #991b1b);
+  border: 2px solid #facc15;
+  border-radius: 10px;
+  padding: 5px 0;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.sf-combo-box {
+  position: absolute;
+  left: 34px;
+  top: 42%;
+  transform: skewX(-10deg);
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.85);
+}
+
+.sf-combo-num {
+  font-family: var(--font-mono);
+  font-size: 56px;
+  font-weight: 900;
+  line-height: 0.95;
+  color: #facc15;
+  -webkit-text-stroke: 2px #b91c1c;
+}
+
+.sf-combo-label {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fed7aa;
+}
+
+.sf-bottom-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px 9px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-width: 92vw;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.sf-super-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-super-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #38bdf8;
+  white-space: nowrap;
+}
+
+.sf-super-track {
+  flex: 1;
+  height: 10px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.sf-super-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #facc15);
+  transition: width 0.15s ease;
+}
+
+.sf-super-fill.ready {
+  background: linear-gradient(90deg, #ef4444, #f97316, #facc15);
+  box-shadow: 0 0 14px #facc15;
+}
+
+.sf-super-pct {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+  min-width: 40px;
+  text-align: right;
+}
+
+.sf-move-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sf-btn {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.12s ease;
+}
+
+.sf-btn:hover { background: rgba(255, 255, 255, 0.22); transform: translateY(-1px); }
+.sf-btn.hot { border-color: #f97316; background: rgba(234, 88, 12, 0.35); }
+.sf-btn.cyan { border-color: #38bdf8; background: rgba(2, 132, 199, 0.35); }
+.sf-btn.super { border-color: #facc15; background: linear-gradient(135deg, rgba(220, 38, 38, 0.6), rgba(234, 179, 8, 0.45)); }
+.sf-btn.back { border-color: #34d399; background: rgba(16, 185, 129, 0.28); }
+
+.sf-sub-hint {
+  text-align: center;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
 .race-banner {
   padding: 10px 14px;
   border-radius: 12px;
