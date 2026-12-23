@@ -25,6 +25,7 @@ import { VehiclePhysics } from './physics/vehiclePhysics';
 import { EngineAudio } from './audio/engineAudio';
 import { MultiplayerManager } from './net/multiplayer';
 import { TamsuiMinimap } from './ui/minimap';
+import { CrashEffects } from './effects/crashEffects';
 
 // =========================================================================
 // INITIALIZE THREE.JS RENDERER & SCENE
@@ -58,6 +59,7 @@ const multiplayer = new MultiplayerManager(
   scene,
   document.getElementById('nameplates-layer')!
 );
+const crashEffects = new CrashEffects(scene);
 
 // =========================================================================
 // APPLICATION STATE
@@ -98,8 +100,10 @@ let raceState: 'idle' | 'countdown' | 'running' = 'idle';
 let raceStartTimestamp = 0;
 const RACE_FINISH_S = 3070;
 
-// Traffic light compliance tracker
+// Traffic light compliance & player-vs-player collision cooldowns
 const crossedRedSet = new Map<number, number>();
+const peerHitCooldown = new Map<string, number>();
+let camShake = 0;
 let toastTimer: number | null = null;
 
 // =========================================================================
@@ -392,6 +396,34 @@ multiplayer.onRaceStart = (startAt, initiator) => {
     startRaceLocal(startAt);
   }
 };
+multiplayer.onPlayerHit = (pkt) => {
+  if (pkt.targetId === multiplayer.clientId && !inLobby) {
+    // WE GOT RAMMED BY ANOTHER ONLINE PLAYER -> FLY INTO THE SKY!!
+    const power = pkt.power ?? 1.2;
+    physics.applyLaunchImpulse(
+      pkt.vx ?? 16,
+      pkt.vy ?? 16,
+      pkt.vz ?? 16,
+      pkt.sx ?? 7,
+      pkt.sy ?? 5,
+      pkt.sz ?? 8
+    );
+    crashEffects.spawnImpact(physics.state.position, power);
+    audio.playCrashImpact(power, true);
+    camShake = Math.min(1.6, 0.75 + power * 0.45);
+    showCenterAnnounce(`💥 被 ${pkt.name} 撞飛啦！！`, 1900);
+    appendChatMessage('💥 碰撞飛天', `你被 ${pkt.name} 狠狠撞飛上天！`);
+    // Broadcast airborne lift-off immediately so attacker & spectators see it with zero delay!
+    multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+  } else if (pkt.targetId) {
+    // Third-party witness in the same room
+    const targetPeer = multiplayer.peers.get(pkt.targetId);
+    if (targetPeer) {
+      crashEffects.spawnImpact(targetPeer.pos, pkt.power ?? 1.0);
+    }
+    appendChatMessage('💥 空中飛人', `${pkt.name} 把 ${pkt.targetName || '車友'} 撞飛上淡水天空！`);
+  }
+};
 
 // =========================================================================
 // RACE / TIME TRIAL LOGIC
@@ -667,7 +699,8 @@ function updateCamera(dt: number, elapsed: number): void {
   const fwd = new THREE.Vector3(Math.sin(st.yaw), 0, Math.cos(st.yaw));
   const right = new THREE.Vector3(-Math.cos(st.yaw), 0, Math.sin(st.yaw));
 
-  if (cameraMode === 'cockpit') {
+  // While airborne & tumbling, temporarily show external camera so you can watch your vehicle soar & flip!
+  if (cameraMode === 'cockpit' && !st.airborne) {
     // True 1st-person motorcycle handlebar / car cockpit view!
     const eyeLocal = playerVisual.firstPersonOffset.clone();
     // Apply vehicle body pitch & lean to eye offset
@@ -701,6 +734,18 @@ function updateCamera(dt: number, elapsed: number): void {
     return;
   }
 
+  // Dramatic cinematic airborne tracking cam so you watch your vehicle flip cleanly dead-center across the sky!
+  if (st.airborne) {
+    const desiredAirPos = st.position.clone().add(new THREE.Vector3(-4.5, 4.2, -7.8));
+    camCurrentPos.lerp(desiredAirPos, Math.min(1, dt * 6));
+    camCurrentLook.lerp(st.position.clone().add(new THREE.Vector3(0, 0.7, 0)), Math.min(1, dt * 12));
+    camera.position.copy(camCurrentPos);
+    camera.lookAt(camCurrentLook);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 66, Math.min(1, dt * 5));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
   // Smooth Chase / Low-Slung Cinematic Camera
   const isCine = cameraMode === 'cinematic';
   const dist = isMoto ? (isCine ? 3.45 : 4.6) : isCine ? 5.6 : 6.8;
@@ -725,14 +770,129 @@ function updateCamera(dt: number, elapsed: number): void {
   const minCamY = st.position.y + 0.7;
   if (camCurrentPos.y < minCamY) camCurrentPos.y = minCamY;
 
-  camera.position.copy(camCurrentPos);
+  // Apply punchy camera shake on player collisions!
+  if (camShake > 0.005) {
+    const sx = (Math.random() - 0.5) * camShake * 0.9;
+    const sy = (Math.random() - 0.5) * camShake * 0.75;
+    camera.position.set(camCurrentPos.x + sx, camCurrentPos.y + sy, camCurrentPos.z + sx * 0.6);
+    camShake = Math.max(0, camShake - dt * 2.8);
+  } else {
+    camera.position.copy(camCurrentPos);
+  }
   camera.lookAt(camCurrentLook);
 
-  // Subtle dynamic FOV rush at speed
-  const targetFov = 56 + Math.min(14, Math.abs(st.speed) * 0.34);
+  // Dynamic FOV speed rush (scales nicely all the way to 350+ km/h!)
+  const targetFov = 56 + Math.min(24, Math.abs(st.speed) * 0.28);
   camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5));
   camera.updateProjectionMatrix();
   void elapsed;
+}
+
+/**
+ * Checks physical ramming collisions between local player and online room peers!
+ * Launches victim dramatically into the sky and syncs impulse across the room.
+ */
+function checkOnlinePeerCollisions(): void {
+  const st = physics.state;
+  if (st.airborne) return;
+
+  const now = performance.now();
+  const mySpec = physics.getSpec();
+  const myVx = Math.sin(st.yaw) * st.speed;
+  const myVz = Math.cos(st.yaw) * st.speed;
+
+  for (const peer of multiplayer.peers.values()) {
+    const lastHit = peerHitCooldown.get(peer.id) ?? 0;
+    if (now - lastHit < 950) continue;
+    if (Math.abs(st.position.y - peer.pos.y) > 2.4) continue;
+
+    const peerSpec = getVehicleSpec(peer.veh);
+    const dx = peer.pos.x - st.position.x;
+    const dz = peer.pos.z - st.position.z;
+    const hitRadius = (mySpec.width + peerSpec.width) * 0.62 + 0.62;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > hitRadius * hitRadius) continue;
+
+    const peerVx = Math.sin(peer.yaw) * peer.speed;
+    const peerVz = Math.cos(peer.yaw) * peer.speed;
+    const dist = Math.max(0.05, Math.sqrt(distSq));
+    const toPeerX = dx / dist;
+    const toPeerZ = dz / dist;
+
+    // How fast WE are closing into the peer vs peer closing into us!
+    const myClosing = myVx * toPeerX + myVz * toPeerZ;
+    const peerClosing = -(peerVx * toPeerX + peerVz * toPeerZ);
+    const relVx = myVx - peerVx;
+    const relVz = myVz - peerVz;
+    const relSpeed = Math.hypot(relVx, relVz);
+
+    // Only launch peer if WE are actively ramming into them (so a parked victim never falsely launches the attacker!)
+    if (myClosing < 2.8 || relSpeed < 3.5) continue;
+
+    peerHitCooldown.set(peer.id, now);
+
+    // Direction from attacker -> victim, blended with attacker's high-speed travel vector!
+    let dirX = toPeerX;
+    let dirZ = toPeerZ;
+    if (relSpeed > 4) {
+      dirX = dirX * 0.45 + (relVx / relSpeed) * 0.55;
+      dirZ = dirZ * 0.45 + (relVz / relSpeed) * 0.55;
+      const dLen = Math.hypot(dirX, dirZ) || 1;
+      dirX /= dLen;
+      dirZ /= dLen;
+    }
+
+    // Mass ratio advantage: heavy truck/SUV/supercar sends a Cub into orbit!
+    const massRatio = THREE.MathUtils.clamp(Math.sqrt(mySpec.mass / peerSpec.mass), 0.65, 2.35);
+    const impactSpeed = Math.max(relSpeed, myClosing + Math.max(0, peerClosing));
+    const power = THREE.MathUtils.clamp((impactSpeed / 15) * massRatio, 0.85, 2.8);
+
+    // Launch velocity for the victim!
+    const horizLaunch = THREE.MathUtils.clamp(13 + impactSpeed * 0.95 * massRatio, 15, 56);
+    const vertLaunch = THREE.MathUtils.clamp(11.0 + impactSpeed * 0.44 * massRatio, 12.0, 29);
+
+    const vx = dirX * horizLaunch;
+    const vz = dirZ * horizLaunch;
+    const vy = vertLaunch;
+    const spinDir = Math.random() < 0.5 ? 1 : -1;
+    const sx = (5.5 + power * 4.5) * spinDir;
+    const sy = (4.0 + power * 3.5) * -spinDir;
+    const sz = (6.5 + power * 5.0) * spinDir;
+
+    // 1. Send launch impulse to the victim across the room!
+    multiplayer.sendPlayerHit(peer.id, peer.name, vx, vy, vz, sx, sy, sz, power);
+
+    // 2. Instant local feedback (sparks, crash boom, camera shake, optimistic visual bump)
+    const mid = new THREE.Vector3().addVectors(st.position, peer.pos).multiplyScalar(0.5);
+    crashEffects.spawnImpact(mid, power);
+    audio.playCrashImpact(power, false);
+    camShake = Math.min(1.5, 0.45 + power * 0.42);
+    peer.targetPos.x += dirX * 3.2;
+    peer.targetPos.y += 2.6;
+    peer.targetPos.z += dirZ * 3.2;
+    peer.airborne = true;
+
+    appendChatMessage('💥 狠狠撞飛', `你把 ${peer.name} 撞飛上天了！！`);
+    showToast(`💥 BOOM！把 ${peer.name} 撞飛上淡水天空！`, 'ok');
+
+    // 3. Recoil / mutual crash: if victim was MUCH heavier or smashing head-on fast, we bounce/fly too!
+    const inverseMass = THREE.MathUtils.clamp(Math.sqrt(peerSpec.mass / mySpec.mass), 0.45, 2.2);
+    if (inverseMass > 1.35 && relSpeed > 18) {
+      // e.g. Cub slamming into Turbo Truck at 180 km/h bounces you skyward too!
+      physics.applyLaunchImpulse(
+        -dirX * Math.min(28, relSpeed * 0.55 * inverseMass),
+        Math.min(18, 8.5 + relSpeed * 0.22 * inverseMass),
+        -dirZ * Math.min(28, relSpeed * 0.55 * inverseMass),
+        -sx * 0.7,
+        -sy * 0.7,
+        -sz * 0.7
+      );
+      audio.playCrashImpact(power, true);
+    } else {
+      // Heavy rammer keeps plowing through with dramatic slight speed dip!
+      st.speed *= 0.78;
+    }
+  }
 }
 
 function checkTrafficSignalCompliance(prevS: number, currS: number): void {
@@ -764,16 +924,31 @@ function animate(): void {
   scenery.update(elapsed, dt);
   traffic.update(dt, physics.state.position, physics.state.s, physics.state.lateralOffset);
 
-  // 2. Update local vehicle physics
+  // 2. Update local vehicle physics & online player-to-player ramming!
   const input = readInput();
   const prevS = physics.state.s;
   if (!inLobby) {
-    physics.update(dt, input, route, traffic.agents);
+    const physRes = physics.update(dt, input, route, traffic.agents);
+    if (physRes.landedBounce) {
+      crashEffects.spawnImpact(physics.state.position, 0.7);
+      audio.playCrashImpact(0.6, false);
+      camShake = Math.max(camShake, 0.65);
+    }
+    if (physRes.hitTraffic && Math.abs(physics.state.speed) > 12) {
+      crashEffects.spawnImpact(physics.state.position, 0.55);
+      audio.playCrashImpact(0.55, false);
+      camShake = Math.max(camShake, 0.45);
+    }
+    checkOnlinePeerCollisions();
     checkTrafficSignalCompliance(prevS, physics.state.s);
   }
+  crashEffects.update(dt);
 
   // 3. Apply physics state to local 3D vehicle visual
   const st = physics.state;
+  if (playerVisual.riderGroup && !inLobby) {
+    playerVisual.riderGroup.visible = st.airborne || cameraMode !== 'cockpit';
+  }
   playerVisual.root.position.copy(st.position);
   playerVisual.root.rotation.set(0, st.yaw, 0);
   playerVisual.bodyGroup.rotation.set(st.pitch, 0, st.lean);
@@ -815,7 +990,7 @@ function animate(): void {
     hudSpeed.textContent = String(kmh);
     hudGear.textContent = st.gear === 0 ? 'N' : st.gear === -1 ? 'R' : String(st.gear);
     const leanDeg = Math.round(Math.abs(THREE.MathUtils.radToDeg(st.lean)));
-    hudLean.textContent = `${leanDeg}°`;
+    hudLean.textContent = st.airborne ? '🚀 AIR' : `${leanDeg}°`;
     hudRpm.textContent = `${Math.round(st.rpm).toLocaleString()} RPM`;
 
     // Circular RPM arc progress (total arc length 310)

@@ -31,6 +31,7 @@ export interface RemotePeer {
   braking: boolean;
   lightsOn: boolean;
   hornOn: boolean;
+  airborne: boolean;
   wheelSpin: number;
   lastSeen: number;
   nameplateEl: HTMLDivElement;
@@ -67,6 +68,7 @@ export class MultiplayerManager {
   public onPeersChanged?: () => void;
   public onChatMessage?: (pkt: RoomChatPacket) => void;
   public onRaceStart?: (startAt: number, initiator: string) => void;
+  public onPlayerHit?: (pkt: RoomChatPacket) => void;
 
   constructor(scene: THREE.Scene, nameplateLayer: HTMLElement) {
     this.scene = scene;
@@ -136,7 +138,9 @@ export class MultiplayerManager {
     force = false
   ): void {
     const now = performance.now();
-    if (!force && now - this.lastSendMs < 65) return; // ~15 Hz smooth sync
+    // 26 Hz silky smooth sync while flying/tumbling through the sky, 16 Hz normal driving!
+    const intervalMs = phys.airborne ? 38 : 62;
+    if (!force && now - this.lastSendMs < intervalMs) return;
     this.lastSendMs = now;
 
     const pkt: RemotePlayerPacket = {
@@ -156,10 +160,43 @@ export class MultiplayerManager {
       brk: phys.braking ? 1 : 0,
       lgt: phys.lightsOn ? 1 : 0,
       hrn: phys.hornOn ? 1 : 0,
+      air: phys.airborne ? 1 : 0,
       t: Date.now(),
     };
 
     const topic = `${TOPIC_PREFIX}/${this.roomCode}/state/${this.clientId}`;
+    const raw = JSON.stringify(pkt);
+    this.mqtt.publish(topic, raw);
+    this.bc?.postMessage({ topic, payload: raw });
+  }
+
+  public sendPlayerHit(
+    targetId: string,
+    targetName: string,
+    vx: number,
+    vy: number,
+    vz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    power: number
+  ): void {
+    const pkt: RoomChatPacket = {
+      type: 'hit',
+      id: this.clientId,
+      name: this.nickname,
+      targetId,
+      targetName,
+      vx: Math.round(vx * 100) / 100,
+      vy: Math.round(vy * 100) / 100,
+      vz: Math.round(vz * 100) / 100,
+      sx: Math.round(sx * 100) / 100,
+      sy: Math.round(sy * 100) / 100,
+      sz: Math.round(sz * 100) / 100,
+      power: Math.round(power * 100) / 100,
+      t: Date.now(),
+    };
+    const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
     const raw = JSON.stringify(pkt);
     this.mqtt.publish(topic, raw);
     this.bc?.postMessage({ topic, payload: raw });
@@ -220,6 +257,8 @@ export class MultiplayerManager {
         if (!ev || ev.id === this.clientId) return;
         if (ev.type === 'race-start' && ev.startAt) {
           this.onRaceStart?.(ev.startAt, ev.name);
+        } else if (ev.type === 'hit') {
+          this.onPlayerHit?.(ev);
         } else {
           this.onChatMessage?.(ev);
         }
@@ -263,6 +302,7 @@ export class MultiplayerManager {
         braking: pkt.brk === 1,
         lightsOn: pkt.lgt === 1,
         hornOn: pkt.hrn === 1,
+        airborne: pkt.air === 1,
         wheelSpin: 0,
         lastSeen: now,
         nameplateEl: tag,
@@ -301,6 +341,7 @@ export class MultiplayerManager {
       peer.braking = pkt.brk === 1;
       peer.lightsOn = pkt.lgt === 1;
       peer.hornOn = pkt.hrn === 1;
+      peer.airborne = pkt.air === 1;
       peer.lastSeen = now;
     }
   }
@@ -318,15 +359,18 @@ export class MultiplayerManager {
         continue;
       }
 
-      // Mild dead-reckoning + silky smooth interpolation
-      const lerpFactor = Math.min(1, dt * 11.5);
-      if (peer.pos.distanceToSquared(peer.targetPos) > 900) {
-        // Teleported far away -> snap cleanly
+      // Silky smooth interpolation (tighter when peer is tumbling through the air!)
+      const lerpFactor = Math.min(1, dt * (peer.airborne ? 18 : 11.5));
+      if (peer.pos.distanceToSquared(peer.targetPos) > 1200) {
         peer.pos.copy(peer.targetPos);
       } else {
         peer.pos.lerp(peer.targetPos, lerpFactor);
       }
-      peer.yaw += shortestAngleDiff(peer.yaw, peer.targetYaw) * lerpFactor;
+      if (peer.airborne) {
+        peer.yaw = THREE.MathUtils.lerp(peer.yaw, peer.targetYaw, lerpFactor);
+      } else {
+        peer.yaw += shortestAngleDiff(peer.yaw, peer.targetYaw) * lerpFactor;
+      }
       peer.pitch = THREE.MathUtils.lerp(peer.pitch, peer.targetPitch, lerpFactor);
       peer.lean = THREE.MathUtils.lerp(peer.lean, peer.targetLean, lerpFactor);
 
@@ -372,7 +416,8 @@ export class MultiplayerManager {
         peer.nameplateEl.style.top = `${sy}px`;
         const shortVeh = getVehicleSpec(peer.veh).name.split(' ')[0];
         const hornIcon = peer.hornOn ? ' 📯' : '';
-        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
+        const flyBadge = peer.airborne ? ' 🚀飛天中!' : '';
+        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}${flyBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
       } else {
         peer.nameplateEl.style.display = 'none';
       }

@@ -6,8 +6,13 @@ export type VehicleId =
   | 'trail-cub-125'
   | 'classic-cub-125'
   | 'cross-cub-110'
+  | 'superbike-r1'
+  | 'cafe-racer-900'
+  | 'taiwan-scooter-158'
   | 'street-coupe-gt'
-  | 'urban-suv-x';
+  | 'urban-suv-x'
+  | 'hyper-apex-v10'
+  | 'tamsui-truck-turbo';
 
 export type TimeOfDay = 'sunset' | 'day' | 'night';
 
@@ -34,20 +39,21 @@ export interface VehicleSpec {
   brake: number;         // m/s^2
   turnRate: number;      // rad/s base
   maxLeanDeg: number;    // motorcycle lean or car body roll
+  mass: number;          // relative collision mass (kg-scale, heavier launches lighter farther!)
   width: number;
   length: number;
   gears: number;
   statSpeed: number;     // 0-100 UI bar
   statAccel: number;
   statHandling: number;
-  engineType: 'cub-single' | 'inline-4' | 'suv-v4';
+  engineType: 'cub-single' | 'superbike-i4' | 'inline-4' | 'suv-v4' | 'v10-exotic';
   swatches: PaintSwatch[];
   defaultColor: string;
 }
 
 export interface VehicleVisual {
   root: THREE.Group;
-  bodyGroup: THREE.Group;        // leans / pitches
+  bodyGroup: THREE.Group;        // leans / pitches / tumbles
   steeringGroup?: THREE.Group;   // motorcycle front fork + handlebars + front wheel
   frontWheelSteerL?: THREE.Group;
   frontWheelSteerR?: THREE.Group;
@@ -74,8 +80,8 @@ export interface InputState {
 export interface VehiclePhysicsState {
   position: THREE.Vector3;
   yaw: number;          // radians, 0 = +Z
-  pitch: number;        // road slope + dive/squat
-  lean: number;         // roll radians
+  pitch: number;        // road slope + dive/squat or airborne tumble X
+  lean: number;         // roll radians or airborne tumble Z
   speed: number;        // m/s (signed, negative = reverse)
   steerAngle: number;   // radians
   wheelSpin: number;    // radians cumulative
@@ -84,6 +90,7 @@ export interface VehiclePhysicsState {
   braking: boolean;
   lightsOn: boolean;
   hornOn: boolean;
+  airborne: boolean;
   s: number;            // closest route arc-length distance (m)
   lateralOffset: number;
 }
@@ -105,16 +112,27 @@ export interface RemotePlayerPacket {
   brk: number;
   lgt: number;
   hrn: number;
+  air?: number;
   t: number;
 }
 
 export interface RoomChatPacket {
-  type: 'chat' | 'race-start' | 'race-finish';
+  type: 'chat' | 'race-start' | 'race-finish' | 'hit';
   id: string;
   name: string;
   text?: string;
   raceTimeMs?: number;
   startAt?: number;
+  // Player-to-player crash launch impulse fields
+  targetId?: string;
+  targetName?: string;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  sx?: number;
+  sy?: number;
+  sz?: number;
+  power?: number;
   t: number;
 }
 

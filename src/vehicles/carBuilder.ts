@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VehicleId, VehicleVisual } from '../types';
 import { buildCubMotorcycle } from './cubBuilder';
+import { buildExtraMotorcycle } from './extraBikesBuilder';
 
 function createPlateCanvas(text: string, bg = '#f5f6f8', fg = '#111827'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -329,7 +330,252 @@ export function buildPlayableCar(
 }
 
 /**
- * Unified factory for any playable vehicle (Cub motorcycle or Street Car).
+ * Builds ultra-low wide exotic mid-engine supercar ('hyper-apex-v10') & turbo Taiwan mini-truck ('tamsui-truck-turbo').
+ */
+function buildSpecialCar(
+  variant: 'hyper-apex-v10' | 'tamsui-truck-turbo',
+  primaryHex: string
+): VehicleVisual {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const paintMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(primaryHex),
+    roughness: variant === 'hyper-apex-v10' ? 0.16 : 0.32,
+    metalness: variant === 'hyper-apex-v10' ? 0.52 : 0.25,
+  });
+  const carbonMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.45, metalness: 0.45 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1322,
+    roughness: 0.06,
+    metalness: 0.9,
+    transparent: true,
+    opacity: 0.84,
+  });
+  const goldRimMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.22, metalness: 0.88 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.14, metalness: 0.95 });
+  const headlightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xe0f2fe,
+    emissiveIntensity: 2.0,
+    roughness: 0.08,
+  });
+  const brakeLightMat = new THREE.MeshStandardMaterial({
+    color: 0x991b1b,
+    emissive: 0xff1e1e,
+    emissiveIntensity: 0.85,
+    roughness: 0.18,
+  });
+
+  const spinWheels: THREE.Object3D[] = [];
+  const isHyper = variant === 'hyper-apex-v10';
+  const wheelR = isHyper ? 0.35 : 0.34;
+  const wheelW = isHyper ? 0.29 : 0.23;
+  const halfTrack = isHyper ? 0.94 : 0.78;
+  const frontZ = isHyper ? 1.44 : 1.28;
+  const rearZ = isHyper ? -1.40 : -1.16;
+
+  if (isHyper) {
+    // Low-slung wedge exotic chassis
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.46, 4.46), paintMat);
+    body.position.set(0, 0.48, 0);
+    body.castShadow = true;
+    bodyGroup.add(body);
+
+    const noseSlope = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.16, 1.45), paintMat);
+    noseSlope.position.set(0, 0.64, 1.38);
+    noseSlope.rotation.x = 0.18;
+    bodyGroup.add(noseSlope);
+
+    // Teardrop canopy greenhouse
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.42, 1.75), glassMat);
+    cabin.position.set(0, 0.88, -0.05);
+    cabin.castShadow = true;
+    bodyGroup.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.05, 1.15), carbonMat);
+    roof.position.set(0, 1.10, -0.10);
+    bodyGroup.add(roof);
+
+    // Glowing V10 transparent engine bay deck behind cabin!
+    const engineDeck = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.14, 1.15), glassMat);
+    engineDeck.position.set(0, 0.82, -1.35);
+    engineDeck.rotation.x = -0.14;
+    bodyGroup.add(engineDeck);
+
+    const v10Glow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.74, 0.16, 0.78),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xff5a1f, emissiveIntensity: 1.1, metalness: 0.7 })
+    );
+    v10Glow.position.set(0, 0.72, -1.35);
+    bodyGroup.add(v10Glow);
+
+    // Side carbon aero intakes & front splitter
+    for (const sx of [-1.0, 1.0]) {
+      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.32, 1.2), carbonMat);
+      intake.position.set(sx, 0.50, -0.55);
+      bodyGroup.add(intake);
+    }
+    const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.08, 0.32), carbonMat);
+    splitter.position.set(0, 0.24, 2.24);
+    bodyGroup.add(splitter);
+
+    // Giant carbon GT rear wing!
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.06, 0.34), carbonMat);
+    wing.position.set(0, 1.16, -2.02);
+    wing.rotation.x = 0.1;
+    wing.castShadow = true;
+    bodyGroup.add(wing);
+    for (const sx of [-0.58, 0.58]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.18), carbonMat);
+      strut.position.set(sx, 0.94, -2.02);
+      bodyGroup.add(strut);
+    }
+
+    // Quad rear titanium exhausts
+    for (const sx of [-0.42, -0.26, 0.26, 0.42]) {
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.16, 10), chromeMat);
+      tip.rotation.x = Math.PI / 2;
+      tip.position.set(sx, 0.36, -2.26);
+      bodyGroup.add(tip);
+    }
+
+    // Razor Y-LED headlights & full-width taillight bar
+    for (const sx of [-0.72, 0.72]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.08), headlightMat);
+      hl.position.set(sx, 0.58, 2.24);
+      bodyGroup.add(hl);
+    }
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.09, 0.06), brakeLightMat);
+    tl.position.set(0, 0.62, -2.24);
+    bodyGroup.add(tl);
+  } else {
+    // TURBO MODIFIED TAIWANESE BLUE MINI TRUCK (爆改渦輪發財車!)
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.38, 1.38), paintMat);
+    cab.position.set(0, 1.06, 1.34);
+    cab.castShadow = true;
+    bodyGroup.add(cab);
+
+    const wind = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.58, 0.06), glassMat);
+    wind.position.set(0, 1.34, 2.04);
+    bodyGroup.add(wind);
+
+    // Heavy chrome bullbar ramming bumper!!
+    const bullBar = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.32, 0.22), chromeMat);
+    bullBar.position.set(0, 0.54, 2.12);
+    bodyGroup.add(bullBar);
+
+    // Flatbed + walls + turbo cargo crates!
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.16, 2.58), paintMat);
+    bed.position.set(0, 0.68, -0.68);
+    bed.castShadow = true;
+    bodyGroup.add(bed);
+
+    for (const sx of [-0.80, 0.80]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 2.58), paintMat);
+      wall.position.set(sx, 0.94, -0.68);
+      bodyGroup.add(wall);
+    }
+    const tailGate = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.44, 0.08), paintMat);
+    tailGate.position.set(0, 0.94, -1.94);
+    bodyGroup.add(tailGate);
+
+    // Twin vertical chrome turbo exhaust stacks behind cab!
+    for (const sx of [-0.66, 0.66]) {
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 1.85, 10), chromeMat);
+      stack.position.set(sx, 1.48, 0.54);
+      bodyGroup.add(stack);
+    }
+
+    // Hilarious GIANT GT racing wing bolted to the truck bed!!
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.07, 0.36), carbonMat);
+    wing.position.set(0, 1.98, -1.72);
+    wing.rotation.x = 0.12;
+    wing.castShadow = true;
+    bodyGroup.add(wing);
+    for (const sx of [-0.62, 0.62]) {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.95, 0.16), goldRimMat);
+      st.position.set(sx, 1.50, -1.72);
+      bodyGroup.add(st);
+    }
+
+    // Strapped fruit crate & blue NOS barrel in flatbed
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.60, 0.85),
+      new THREE.MeshStandardMaterial({ color: 0xb68952, roughness: 0.85 })
+    );
+    crate.position.set(-0.30, 1.05, -0.42);
+    bodyGroup.add(crate);
+
+    const nosTank = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.85, 12),
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.25, metalness: 0.6 })
+    );
+    nosTank.rotation.x = Math.PI / 2;
+    nosTank.position.set(0.36, 1.0, -0.58);
+    bodyGroup.add(nosTank);
+
+    for (const sx of [-0.58, 0.58]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.06), headlightMat);
+      hl.position.set(sx, 0.78, 2.05);
+      bodyGroup.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.06), brakeLightMat);
+      tl.position.set(sx, 0.62, -2.0);
+      bodyGroup.add(tl);
+    }
+  }
+
+  const headlightSpot = new THREE.SpotLight(0xfff6e5, 0, 68, Math.PI / 4, 0.45, 1.2);
+  headlightSpot.position.set(0, 0.72, 2.25);
+  const spotTarget = new THREE.Object3D();
+  spotTarget.position.set(0, 0.1, 24);
+  bodyGroup.add(spotTarget);
+  headlightSpot.target = spotTarget;
+  bodyGroup.add(headlightSpot);
+
+  // 4 Steerable Front + Rear Wheels
+  const frontWheelSteerL = new THREE.Group();
+  frontWheelSteerL.position.set(halfTrack, wheelR, frontZ);
+  const wFL = buildCarWheel(wheelR, wheelW, true);
+  frontWheelSteerL.add(wFL);
+  root.add(frontWheelSteerL);
+  spinWheels.push(wFL);
+
+  const frontWheelSteerR = new THREE.Group();
+  frontWheelSteerR.position.set(-halfTrack, wheelR, frontZ);
+  const wFR = buildCarWheel(wheelR, wheelW, true);
+  frontWheelSteerR.add(wFR);
+  root.add(frontWheelSteerR);
+  spinWheels.push(wFR);
+
+  const wRL = buildCarWheel(wheelR, wheelW, true);
+  wRL.position.set(halfTrack, wheelR, rearZ);
+  root.add(wRL);
+  spinWheels.push(wRL);
+
+  const wRR = buildCarWheel(wheelR, wheelW, true);
+  wRR.position.set(-halfTrack, wheelR, rearZ);
+  root.add(wRR);
+  spinWheels.push(wRR);
+
+  return {
+    root,
+    bodyGroup,
+    frontWheelSteerL,
+    frontWheelSteerR,
+    spinWheels,
+    brakeLights: [brakeLightMat],
+    headlightMats: [headlightMat],
+    headlightSpot,
+    firstPersonOffset: new THREE.Vector3(0.35, isHyper ? 0.96 : 1.54, isHyper ? 0.25 : 1.38),
+    paintMeshes: [paintMat],
+    setColor: (hex: string) => paintMat.color.set(hex),
+  };
+}
+
+/**
+ * Unified factory for any playable vehicle (6 Motorcycles or 4 Street Cars).
  */
 export function buildPlayableVehicle(
   id: VehicleId,
@@ -339,13 +585,28 @@ export function buildPlayableVehicle(
   if (id === 'trail-cub-125' || id === 'classic-cub-125' || id === 'cross-cub-110') {
     return buildCubMotorcycle(id, colorHex, secondaryHex);
   }
+  if (id === 'superbike-r1' || id === 'cafe-racer-900' || id === 'taiwan-scooter-158') {
+    return buildExtraMotorcycle(id, colorHex);
+  }
+  if (id === 'hyper-apex-v10' || id === 'tamsui-truck-turbo') {
+    return buildSpecialCar(id, colorHex);
+  }
   return buildPlayableCar(id, colorHex);
 }
 
 // =========================================================================
 // REALISTIC DE-BRANDED TAIWANESE AI TRAFFIC VEHICLES
 // =========================================================================
-export type TrafficKind = 'taxi' | 'blue-truck' | 'city-bus' | 'sedan' | 'suv' | 'scooter';
+export type TrafficKind =
+  | 'taxi'
+  | 'blue-truck'
+  | 'city-bus'
+  | 'sedan'
+  | 'suv'
+  | 'van'
+  | 'cargo-truck'
+  | 'scooter'
+  | 'delivery-scooter';
 
 export interface TrafficVisual {
   root: THREE.Group;
@@ -592,7 +853,71 @@ export function buildTrafficVehicle(kind: TrafficKind, seed: number): TrafficVis
     return { root, wheels, brakeMat, headMat, length: 9.0, width: 2.48 };
   }
 
-  // TAIWANESE COMMUTER SCOOTER + RIDER (realistic tapered 125cc street scooter in outer lane)
+  if (kind === 'van') {
+    // TAIWANESE COMMERCIAL / FAMILY VAN (Hiace / Delica style, de-branded)
+    const vanColors = [0xf1f5f9, 0xcbd5e1, 0x1e3a5f, 0x334155];
+    const vanMat = new THREE.MeshStandardMaterial({ color: vanColors[seed % vanColors.length], roughness: 0.35 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.86, 1.65, 4.75), vanMat);
+    body.position.set(0, 1.18, 0);
+    body.castShadow = true;
+    root.add(body);
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.62, 3.65), glassMat);
+    sideWin.position.set(0, 1.50, -0.15);
+    root.add(sideWin);
+    const frontWin = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.65, 0.08), glassMat);
+    frontWin.position.set(0, 1.48, 2.38);
+    root.add(frontWin);
+    for (const sx of [-0.66, 0.66]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.06), headMat);
+      hl.position.set(sx, 0.78, 2.39);
+      root.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.38, 0.06), brakeMat);
+      tl.position.set(sx, 0.92, -2.39);
+      root.add(tl);
+      addWheel(sx * 1.32, 0.36, 1.42, 0.36, 0.22);
+      addWheel(sx * 1.32, 0.36, -1.42, 0.36, 0.22);
+    }
+    return { root, wheels, brakeMat, headMat, length: 4.85, width: 1.92 };
+  }
+
+  if (kind === 'cargo-truck') {
+    // TAIWANESE BOX LOGISTICS TRUCK (3.5T 冷凍／宅配貨車，去識別化)
+    const cabMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const boxColors = [0xe2e8f0, 0xdbeafe, 0xfef3c7];
+    const boxMat = new THREE.MeshStandardMaterial({ color: boxColors[seed % boxColors.length], roughness: 0.45 });
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.02, 1.72, 1.65), cabMat);
+    cab.position.set(0, 1.34, 2.15);
+    cab.castShadow = true;
+    root.add(cab);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.68, 0.08), glassMat);
+    win.position.set(0, 1.62, 2.98);
+    root.add(win);
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.18, 2.25, 4.35), boxMat);
+    cargo.position.set(0, 1.85, -0.95);
+    cargo.castShadow = true;
+    root.add(cargo);
+    // Subtle colored logistics stripe (no logos)
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(2.22, 0.28, 4.37),
+      new THREE.MeshStandardMaterial({ color: seed % 2 === 0 ? 0x059669 : 0x2563eb, roughness: 0.4 })
+    );
+    stripe.position.set(0, 1.55, -0.95);
+    root.add(stripe);
+    for (const sx of [-0.74, 0.74]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.06), headMat);
+      hl.position.set(sx, 0.85, 3.0);
+      root.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.06), brakeMat);
+      tl.position.set(sx, 0.72, -3.14);
+      root.add(tl);
+      addWheel(sx * 1.28, 0.44, 1.95, 0.44, 0.26);
+      addWheel(sx * 1.28, 0.44, -1.65, 0.44, 0.30);
+    }
+    return { root, wheels, brakeMat, headMat, length: 6.2, width: 2.24 };
+  }
+
+  // TAIWANESE COMMUTER / FOOD-DELIVERY SCOOTER + RIDER
+  const isDelivery = kind === 'delivery-scooter';
   const scootColors = [0xdbeafe, 0x1e293b, 0xc82828, 0xf1f5f9, 0x3b6e52];
   const scootMat = new THREE.MeshStandardMaterial({
     color: scootColors[seed % scootColors.length],
@@ -663,6 +988,18 @@ export function buildTrafficVehicle(kind: TrafficKind, seed: number): TrafficVis
   );
   riderHelmet.position.set(0, 1.44, -0.14);
   root.add(riderHelmet);
+
+  // Iconic Taiwanese thermal delivery cube box on rear rack (brand-neutral pink/green!)
+  if (isDelivery) {
+    const boxCol = seed % 2 === 0 ? 0x16a34a : 0xec4899;
+    const dBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.44, 0.46),
+      new THREE.MeshStandardMaterial({ color: boxCol, roughness: 0.55 })
+    );
+    dBox.position.set(0, 1.06, -0.58);
+    dBox.castShadow = true;
+    root.add(dBox);
+  }
 
   addWheel(0, 0.24, 0.54, 0.24, 0.10);
   addWheel(0, 0.24, -0.52, 0.24, 0.11);

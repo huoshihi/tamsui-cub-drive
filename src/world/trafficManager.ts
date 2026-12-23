@@ -27,14 +27,18 @@ const SPAWN_POOL: TrafficKind[] = [
   'scooter',
   'blue-truck',
   'sedan',
-  'scooter',
+  'delivery-scooter',
   'suv',
   'city-bus',
+  'van',
   'taxi',
-  'sedan',
   'scooter',
+  'cargo-truck',
+  'sedan',
+  'delivery-scooter',
   'blue-truck',
   'suv',
+  'van',
 ];
 
 export class TrafficManager {
@@ -46,24 +50,39 @@ export class TrafficManager {
     this.route = route;
     this.signals = signals;
 
-    // Spawn 28 realistic Taiwanese street vehicles evenly spread in both directions
-    const totalAgents = 28;
+    // Dense, bustling Tamsui traffic: 62 realistic Taiwanese vehicles across both directions!
+    const totalAgents = 62;
+    const usableSpan = route.totalLength - 260;
+
     for (let i = 0; i < totalAgents; i++) {
       const kind = SPAWN_POOL[i % SPAWN_POOL.length];
       const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const isScooter = kind === 'scooter';
+      const isTwoWheeler = kind === 'scooter' || kind === 'delivery-scooter';
 
       let laneOffset: number;
       if (dir === 1) {
-        laneOffset = isScooter ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
+        laneOffset = isTwoWheeler ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
       } else {
-        laneOffset = isScooter ? LANE_MOTO_INBOUND : LANE_CAR_INBOUND;
+        laneOffset = isTwoWheeler ? LANE_MOTO_INBOUND : LANE_CAR_INBOUND;
       }
 
-      // Avoid spawning right on top of player start (s=75)
-      const s = 160 + ((i * 112) % (route.totalLength - 320));
+      // Evenly distributed per direction + slight jitter so traffic looks organic & never overlaps!
+      const laneIdx = Math.floor(i / 2);
+      const countPerDir = Math.ceil(totalAgents / 2);
+      const s = 140 + ((laneIdx / countPerDir) * usableSpan + (isTwoWheeler ? 16 : 0)) % usableSpan;
+
       const cruiseSpeed =
-        kind === 'city-bus' ? 10.5 : kind === 'blue-truck' ? 11.5 : isScooter ? 12.2 : 13.8 + (i % 3) * 1.1;
+        kind === 'city-bus'
+          ? 12.2
+          : kind === 'cargo-truck'
+          ? 12.8
+          : kind === 'blue-truck'
+          ? 13.8
+          : kind === 'delivery-scooter'
+          ? 16.5
+          : isTwoWheeler
+          ? 14.5
+          : 15.8 + (i % 4) * 1.4;
 
       const visual = buildTrafficVehicle(kind, i + 7);
       scene.add(visual.root);
@@ -75,7 +94,7 @@ export class TrafficManager {
         dir,
         laneOffset,
         s,
-        speed: cruiseSpeed * 0.7,
+        speed: cruiseSpeed * 0.75,
         cruiseSpeed,
         worldPos: new THREE.Vector3(),
         braking: false,
@@ -102,7 +121,6 @@ export class TrafficManager {
     a.visual.root.rotation.y = a.dir === 1 ? baseYaw : baseYaw + Math.PI;
     a.visual.root.rotation.x = a.dir === 1 ? -smp.slope : smp.slope;
 
-    // Spin wheels proportionally to forward distance moved
     const wheelDelta = (a.speed * dt) / 0.35;
     for (const w of a.visual.wheels) {
       w.rotation.x += wheelDelta;
@@ -119,13 +137,13 @@ export class TrafficManager {
       let targetSpeed = a.cruiseSpeed;
 
       // 1. Obey Taiwanese Red / Yellow Traffic Lights accurately before stop line!
-      const sig = this.signals.getBlockingSignal(a.s, a.dir, 46);
+      const sig = this.signals.getBlockingSignal(a.s, a.dir, 48);
       if (sig) {
         const stopDist = sig.dist - a.visual.length * 0.55;
         if (stopDist < 3.0) {
           targetSpeed = 0;
-        } else if (stopDist < 34) {
-          targetSpeed = Math.min(targetSpeed, Math.max(0, (stopDist - 2.5) * 0.46));
+        } else if (stopDist < 36) {
+          targetSpeed = Math.min(targetSpeed, Math.max(0, (stopDist - 2.5) * 0.5));
         }
       }
 
@@ -138,33 +156,31 @@ export class TrafficManager {
           if (gap < 4.5) {
             targetSpeed = 0;
           } else {
-            targetSpeed = Math.min(targetSpeed, Math.min(other.speed, (gap - 3.5) * 0.75));
+            targetSpeed = Math.min(targetSpeed, Math.min(other.speed, (gap - 3.5) * 0.78));
           }
         }
       }
 
       // 3. Yield safely if the player is right ahead in the same lane!
       if (Math.abs(playerLat - a.laneOffset) < 2.1) {
-        const playerGap = (playerS - a.s) * a.dir - (a.visual.length * 0.5 + 2.2);
+        const playerGap = (playerS - a.s) * a.dir - (a.visual.length * 0.5 + 2.4);
         if (playerGap > -1.0 && playerGap < 22) {
           if (playerGap < 4.5) {
             targetSpeed = 0;
           } else {
-            targetSpeed = Math.min(targetSpeed, (playerGap - 3.8) * 0.7);
+            targetSpeed = Math.min(targetSpeed, (playerGap - 3.8) * 0.72);
           }
         }
       }
 
-      // Smooth acceleration / braking
       const prevSpeed = a.speed;
       if (targetSpeed < a.speed) {
-        a.speed = Math.max(targetSpeed, a.speed - 11.5 * dt);
+        a.speed = Math.max(targetSpeed, a.speed - 13.0 * dt);
       } else {
-        a.speed = Math.min(targetSpeed, a.speed + 4.8 * dt);
+        a.speed = Math.min(targetSpeed, a.speed + 5.6 * dt);
       }
       a.braking = a.speed < prevSpeed - 0.05 || (a.speed < 0.3 && targetSpeed === 0);
 
-      // Advance along spline & loop cleanly at road ends (only when away from player if possible)
       a.s += a.dir * a.speed * dt;
       if (a.dir === 1 && a.s > maxS) {
         a.s = minS;
