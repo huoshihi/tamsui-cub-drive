@@ -16,10 +16,10 @@
     <div class="lobby-header">
       <div class="brand-badge">
         <span class="brand-dot"></span>
-        <span>TAMSUI COASTAL SIMULATOR · 淡江大學 ⇄ 漁人碼頭</span>
+        <span>TAMSUI-BALI GRAND LOOP · 淡江大學 ⇄ 真理大學 ⇄ 淡江大橋 ⇄ 八里 ⇄ 關渡大橋</span>
       </div>
       <h1>淡江馳騁 <span class="title-sub">Tamsui Cub &amp; Street Online</span></h1>
-      <p class="subtitle">真實比例淡水街景 · 10 款幼獸／重機／超跑／爆改發財車 · 62 輛真實車流 · 多人同房連線＆撞飛碰撞</p>
+      <p class="subtitle">8公里山海環河彎道 · 淡江＆關渡雙大橋實景可開 · 淡江＆真理大學山坡 · 10款車＆86輛車流 · 線上撞飛連線</p>
     </div>
 
     <div class="lobby-layout">
@@ -75,10 +75,14 @@
         </div>
 
         <div class="spawn-tabs" id="spawn-tabs">
-          <button class="spawn-btn active" data-spawn="tamkang">淡江大學 (起點)</button>
-          <button class="spawn-btn" data-spawn="mrt">淡水捷運站</button>
-          <button class="spawn-btn" data-spawn="fort">紅毛城</button>
-          <button class="spawn-btn" data-spawn="wharf">漁人碼頭</button>
+          <button class="spawn-btn active" data-spawn="tamkang">⛰️ 淡江大學 (山頂)</button>
+          <button class="spawn-btn" data-spawn="oldstreet">🏮 淡水老街</button>
+          <button class="spawn-btn" data-spawn="aletheia">⛪ 真理大學</button>
+          <button class="spawn-btn" data-spawn="wharf">🌅 漁人碼頭</button>
+          <button class="spawn-btn" data-spawn="danjiang">🌉 淡江大橋</button>
+          <button class="spawn-btn" data-spawn="bali">🌴 八里左岸</button>
+          <button class="spawn-btn" data-spawn="guandu">🌉 關渡大橋</button>
+          <button class="spawn-btn" data-spawn="mangrove">🌿 紅樹林/捷運</button>
         </div>
 
         <div class="controls-mini">
@@ -110,7 +114,7 @@
       </div>
 
       <div class="mode-controls">
-        <button id="btn-start-race" class="hud-chip">🏁 淡大→漁人碼頭計時賽</button>
+        <button id="btn-start-race" class="hud-chip">🏁 雙橋環河8KM計時賽</button>
         <button id="btn-time-cycle" class="hud-chip">🌅 夕陽</button>
         <button id="btn-cam-cycle" class="hud-chip">🎥 追尾視角</button>
         <button id="btn-sound-toggle" class="hud-chip">🔊 音效開</button>
@@ -118,9 +122,9 @@
       </div>
 
       <div id="race-banner" class="race-banner hidden">
-        <div class="race-title" id="race-title">淡大 ➔ 漁人碼頭 計時挑戰</div>
+        <div class="race-title" id="race-title">淡江 ➔ 雙橋環河一圈 計時賽</div>
         <div class="race-timer" id="race-timer">00:00.00</div>
-        <div class="race-progress" id="race-progress">距離終點：3,120 m</div>
+        <div class="race-progress" id="race-progress">剩餘距離：8,000 m</div>
       </div>
 
       <div id="signal-toast" class="signal-toast hidden"></div>
@@ -146,10 +150,14 @@
           <div id="player-list" class="player-list"></div>
           <div class="warp-row">
             <span class="warp-label">快速傳送：</span>
-            <button class="warp-btn" data-warp="tamkang">淡大</button>
-            <button class="warp-btn" data-warp="mrt">捷運站</button>
-            <button class="warp-btn" data-warp="fort">紅毛城</button>
+            <button class="warp-btn" data-warp="tamkang">淡大山頂</button>
+            <button class="warp-btn" data-warp="oldstreet">老街</button>
+            <button class="warp-btn" data-warp="aletheia">真理大學</button>
             <button class="warp-btn" data-warp="wharf">情人橋</button>
+            <button class="warp-btn" data-warp="danjiang">淡江大橋</button>
+            <button class="warp-btn" data-warp="bali">八里左岸</button>
+            <button class="warp-btn" data-warp="guandu">關渡大橋</button>
+            <button class="warp-btn" data-warp="mangrove">紅樹林</button>
           </div>
           <div class="quick-chat-row">
             <button class="ping-btn" data-ping="集合囉！">🙋 集合</button>

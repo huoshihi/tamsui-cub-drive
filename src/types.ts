@@ -18,7 +18,15 @@ export type TimeOfDay = 'sunset' | 'day' | 'night';
 
 export type CameraMode = 'chase' | 'cinematic' | 'cockpit' | 'orbit';
 
-export type SpawnLandmarkId = 'tamkang' | 'mrt' | 'fort' | 'wharf';
+export type SpawnLandmarkId =
+  | 'tamkang'
+  | 'oldstreet'
+  | 'aletheia'
+  | 'wharf'
+  | 'danjiang'
+  | 'bali'
+  | 'guandu'
+  | 'mangrove';
 
 export interface PaintSwatch {
   name: string;

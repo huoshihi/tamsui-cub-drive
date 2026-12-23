@@ -13,11 +13,11 @@ export interface TrafficAgent {
   id: number;
   kind: TrafficKind;
   visual: TrafficVisual;
-  dir: 1 | -1;          // +1 outbound (往漁人碼頭), -1 inbound (往淡大)
+  dir: 1 | -1;
   laneOffset: number;
   s: number;
-  speed: number;        // m/s
-  cruiseSpeed: number;  // m/s
+  speed: number;
+  cruiseSpeed: number;
   worldPos: THREE.Vector3;
   braking: boolean;
 }
@@ -50,9 +50,8 @@ export class TrafficManager {
     this.route = route;
     this.signals = signals;
 
-    // Dense, bustling Tamsui traffic: 62 realistic Taiwanese vehicles across both directions!
-    const totalAgents = 62;
-    const usableSpan = route.totalLength - 260;
+    // 86 bustling Taiwanese street vehicles cruising continuously around the ENTIRE ~8km closed loop & BOTH bridges!
+    const totalAgents = 86;
 
     for (let i = 0; i < totalAgents; i++) {
       const kind = SPAWN_POOL[i % SPAWN_POOL.length];
@@ -66,23 +65,22 @@ export class TrafficManager {
         laneOffset = isTwoWheeler ? LANE_MOTO_INBOUND : LANE_CAR_INBOUND;
       }
 
-      // Evenly distributed per direction + slight jitter so traffic looks organic & never overlaps!
       const laneIdx = Math.floor(i / 2);
       const countPerDir = Math.ceil(totalAgents / 2);
-      const s = 140 + ((laneIdx / countPerDir) * usableSpan + (isTwoWheeler ? 16 : 0)) % usableSpan;
+      const s = route.wrapS((laneIdx / countPerDir) * route.totalLength + (isTwoWheeler ? 24 : 0));
 
       const cruiseSpeed =
         kind === 'city-bus'
-          ? 12.2
-          : kind === 'cargo-truck'
           ? 12.8
+          : kind === 'cargo-truck'
+          ? 13.5
           : kind === 'blue-truck'
-          ? 13.8
-          : kind === 'delivery-scooter'
-          ? 16.5
-          : isTwoWheeler
           ? 14.5
-          : 15.8 + (i % 4) * 1.4;
+          : kind === 'delivery-scooter'
+          ? 17.5
+          : isTwoWheeler
+          ? 15.2
+          : 16.8 + (i % 4) * 1.6;
 
       const visual = buildTrafficVehicle(kind, i + 7);
       scene.add(visual.root);
@@ -130,13 +128,10 @@ export class TrafficManager {
   }
 
   public update(dt: number, playerPos: THREE.Vector3, playerS: number, playerLat: number): void {
-    const minS = 110;
-    const maxS = this.route.totalLength - 130;
-
     for (const a of this.agents) {
       let targetSpeed = a.cruiseSpeed;
 
-      // 1. Obey Taiwanese Red / Yellow Traffic Lights accurately before stop line!
+      // 1. Obey Red / Yellow Traffic Lights
       const sig = this.signals.getBlockingSignal(a.s, a.dir, 48);
       if (sig) {
         const stopDist = sig.dist - a.visual.length * 0.55;
@@ -147,11 +142,11 @@ export class TrafficManager {
         }
       }
 
-      // 2. Maintain safe following gap behind other AI vehicles in the same lane
+      // 2. Maintain safe following gap behind other AI vehicles (closed-loop wrap safe!)
       for (const other of this.agents) {
         if (other.id === a.id || other.dir !== a.dir) continue;
         if (Math.abs(other.laneOffset - a.laneOffset) > 1.8) continue;
-        const gap = (other.s - a.s) * a.dir - (a.visual.length + other.visual.length) * 0.5;
+        const gap = this.route.signedDeltaS(a.s, other.s) * a.dir - (a.visual.length + other.visual.length) * 0.5;
         if (gap > 0 && gap < 22) {
           if (gap < 4.5) {
             targetSpeed = 0;
@@ -161,9 +156,9 @@ export class TrafficManager {
         }
       }
 
-      // 3. Yield safely if the player is right ahead in the same lane!
+      // 3. Yield safely if player is ahead in same lane
       if (Math.abs(playerLat - a.laneOffset) < 2.1) {
-        const playerGap = (playerS - a.s) * a.dir - (a.visual.length * 0.5 + 2.4);
+        const playerGap = this.route.signedDeltaS(a.s, playerS) * a.dir - (a.visual.length * 0.5 + 2.4);
         if (playerGap > -1.0 && playerGap < 22) {
           if (playerGap < 4.5) {
             targetSpeed = 0;
@@ -181,13 +176,8 @@ export class TrafficManager {
       }
       a.braking = a.speed < prevSpeed - 0.05 || (a.speed < 0.3 && targetSpeed === 0);
 
-      a.s += a.dir * a.speed * dt;
-      if (a.dir === 1 && a.s > maxS) {
-        a.s = minS;
-      } else if (a.dir === -1 && a.s < minS) {
-        a.s = maxS;
-      }
-
+      // Seamless closed-loop wrap!
+      a.s = this.route.wrapS(a.s + a.dir * a.speed * dt);
       this.positionAgent(a, dt);
     }
 

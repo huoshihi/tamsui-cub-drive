@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TamsuiRoute, SPAWN_S } from '../world/tamsuiRoute';
+import { TamsuiRoute } from '../world/tamsuiRoute';
 import { TrafficLightSystem } from '../world/trafficLights';
 import { RemotePeer } from '../net/multiplayer';
 
@@ -23,20 +23,22 @@ export class TamsuiMinimap {
       if (s.position.z < this.minZ) this.minZ = s.position.z;
       if (s.position.z > this.maxZ) this.maxZ = s.position.z;
     }
-    // Add scenic padding
-    this.minX -= 220;
-    this.maxX += 260;
-    this.minZ -= 140;
-    this.maxZ += 160;
+    this.minX -= 180;
+    this.maxX += 240;
+    this.minZ -= 220;
+    this.maxZ += 240;
   }
 
   private toCanvas(x: number, z: number): [number, number] {
-    // Map world +Z upward (Fisherman's Wharf at top, Tamkang University at bottom)
-    // and world +X (River/West) to LEFT of minimap!
-    const nx = 1 - (x - this.minX) / (this.maxX - this.minX);
-    const nz = 1 - (z - this.minZ) / (this.maxZ - this.minZ);
+    // Preserve aspect ratio cleanly while keeping West (Bali, +X) on left & East (Tamsui, -X) on right, North (+Z) up!
     const pad = 16;
-    return [pad + nx * (this.w - pad * 2), pad + nz * (this.h - pad * 2)];
+    const spanX = this.maxX - this.minX;
+    const spanZ = this.maxZ - this.minZ;
+    const availW = this.w - pad * 2;
+    const availH = this.h - pad * 2;
+    const nx = 1 - (x - this.minX) / spanX;
+    const nz = 1 - (z - this.minZ) / spanZ;
+    return [pad + nx * availW, pad + nz * availH];
   }
 
   public render(
@@ -48,89 +50,104 @@ export class TamsuiMinimap {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.w, this.h);
 
-    // Background water on left (Tamsui River), land on right
+    // Tamsui River water fill
     ctx.fillStyle = '#0c1f36';
     ctx.fillRect(0, 0, this.w, this.h);
 
-    ctx.fillStyle = '#182b24';
-    ctx.beginPath();
-    ctx.moveTo(this.w, 0);
-    ctx.lineTo(this.w, this.h);
-    for (let i = 0; i < this.route.samples.length; i += 10) {
-      const p = this.route.samples[i].position;
-      const [cx, cy] = this.toCanvas(p.x + 16, p.z);
-      ctx.lineTo(cx, cy);
-    }
-    ctx.closePath();
-    ctx.fill();
+    // Subtle East Bank (Tamsui) & West Bank (Bali/Guanyin Mtn) landmass tint
+    const [riverEastX] = this.toCanvas(40, 1500);
+    const [riverWestX] = this.toCanvas(715, 1500);
+    ctx.fillStyle = '#182c24';
+    ctx.fillRect(riverEastX, 0, this.w - riverEastX, this.h);
+    ctx.fillRect(0, 0, riverWestX, this.h);
 
-    // Draw Tamsui Route Spline
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
-    ctx.lineWidth = 4;
+    // Draw closed ~8km road loop (highlight Danjiang & Guandu Bridges in crisp accents!)
+    ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.82)';
     ctx.beginPath();
-    for (let i = 0; i < this.route.samples.length; i += 6) {
-      const p = this.route.samples[i].position;
-      const [cx, cy] = this.toCanvas(p.x, p.z);
+    for (let i = 0; i <= this.route.samples.length; i += 8) {
+      const smp = this.route.samples[i % this.route.samples.length];
+      const [cx, cy] = this.toCanvas(smp.position.x, smp.position.z);
       if (i === 0) ctx.moveTo(cx, cy);
       else ctx.lineTo(cx, cy);
     }
+    ctx.closePath();
     ctx.stroke();
 
-    // Landmark pins
-    const marks: [string, number][] = [
-      ['淡大', SPAWN_S.tamkang],
-      ['捷運', SPAWN_S.mrt],
-      ['紅毛城', SPAWN_S.fort],
-      ['情人橋', SPAWN_S.wharf],
+    // Highlight Danjiang Bridge (gold-white) & Guandu Bridge (red) right on the minimap!
+    const drawBridgeOverlay = (startS: number, endS: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      for (let t = 0; t <= 16; t++) {
+        const s = startS + (t / 16) * (endS - startS);
+        const p = this.route.sampleAtS(s).position;
+        const [cx, cy] = this.toCanvas(p.x, p.z);
+        if (t === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    };
+    drawBridgeOverlay(this.route.danjiangBridge.startS, this.route.danjiangBridge.endS, '#38bdf8');
+    drawBridgeOverlay(this.route.guanduBridge.startS, this.route.guanduBridge.endS, '#ef4444');
+
+    // Landmark labels
+    const marks: [string, number, number, number][] = [
+      ['淡江大橋', (this.route.danjiangBridge.startS + this.route.danjiangBridge.endS) * 0.5, -22, -6],
+      ['關渡大橋', (this.route.guanduBridge.startS + this.route.guanduBridge.endS) * 0.5, -22, 12],
+      ['淡大', this.route.spawnS.tamkang, -4, 3],
+      ['真理', this.route.spawnS.aletheia, -2, 3],
+      ['漁人', this.route.spawnS.wharf, 6, 4],
+      ['八里', this.route.spawnS.bali, -26, 4],
     ];
-    ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 9.5px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
-    for (const [label, s] of marks) {
+    for (const [label, s, dx, dy] of marks) {
       const p = this.route.sampleAtS(s).position;
       const [cx, cy] = this.toCanvas(p.x, p.z);
       ctx.fillStyle = '#fde68a';
-      ctx.fillText(label, Math.min(this.w - 36, cx + 7), cy + 3);
+      ctx.fillText(label, THREE.MathUtils.clamp(cx + dx, 4, this.w - 38), THREE.MathUtils.clamp(cy + dy, 12, this.h - 4));
     }
 
-    // Live Traffic Light Dots
+    // Traffic Lights
     for (const inter of signals.intersections) {
       const [cx, cy] = this.toCanvas(inter.worldPos.x, inter.worldPos.z);
       ctx.fillStyle =
         inter.phase === 'green' ? '#22c55e' : inter.phase === 'yellow' ? '#facc15' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Remote Players in Same Room!
+    // Remote Players
     for (const peer of peers.values()) {
       const [cx, cy] = this.toCanvas(peer.pos.x, peer.pos.z);
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 4.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
     }
 
-    // Local Player Directional Arrow
+    // Local Player Arrow
     const [px, py] = this.toCanvas(playerPos.x, playerPos.z);
     ctx.save();
     ctx.translate(px, py);
-    // World yaw=0 points +Z (up on canvas), +yaw rotates toward +X (left on canvas) -> rotate(-yaw)
     ctx.rotate(-playerYaw);
     ctx.fillStyle = '#ff7b3b';
     ctx.beginPath();
-    ctx.moveTo(0, -7);
-    ctx.lineTo(5, 6);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-5, 6);
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(4.6, 5.5);
+    ctx.lineTo(0, 2.8);
+    ctx.lineTo(-4.6, 5.5);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
   }

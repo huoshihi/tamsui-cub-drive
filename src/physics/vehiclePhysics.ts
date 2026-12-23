@@ -173,7 +173,7 @@ export class VehiclePhysics {
     const headingDot = forward.x * smp.tangent.x + forward.z * smp.tangent.z;
     const roadPitchAlongHeading = smp.slope * headingDot;
 
-    const gravityAccel = -Math.sin(roadPitchAlongHeading) * 6.8;
+    const gravityAccel = -Math.sin(roadPitchAlongHeading) * 8.4;
 
     let longAccel = gravityAccel;
     st.braking = false;
@@ -269,18 +269,7 @@ export class VehiclePhysics {
       st.speed *= 0.93;
     }
 
-    if (st.s < 12) {
-      const p = route.sampleAtS(12).position.clone().addScaledVector(aSmp.right, st.lateralOffset);
-      st.position.x = p.x;
-      st.position.z = p.z;
-      if (headingDot < 0) st.speed *= -0.2;
-    } else if (st.s > route.totalLength - 18) {
-      const p = route.sampleAtS(route.totalLength - 18).position.clone().addScaledVector(aSmp.right, st.lateralOffset);
-      st.position.x = p.x;
-      st.position.z = p.z;
-      if (headingDot > 0) st.speed *= -0.2;
-    }
-
+    // Closed-loop highway: seamless wrap across the entire Tamsui–Bali Grand Loop (no dead ends!)
     const sidewalkBump = Math.abs(st.lateralOffset) > ROAD_HALF_WIDTH + 0.15 ? 0.18 : 0.0;
     st.position.y = aSmp.elevation + sidewalkBump;
 

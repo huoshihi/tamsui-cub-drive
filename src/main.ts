@@ -15,7 +15,6 @@ import {
   TamsuiRoute,
   LANE_CAR_OUTBOUND,
   LANE_MOTO_OUTBOUND,
-  SPAWN_S,
 } from './world/tamsuiRoute';
 import { createTamsuiEnvironment } from './world/environment';
 import { buildTamsuiScenery } from './world/tamsuiScenery';
@@ -85,7 +84,7 @@ const camCurrentPos = new THREE.Vector3();
 const camCurrentLook = new THREE.Vector3();
 
 // Player vehicle & physics
-const initialSmp = route.sampleAtS(SPAWN_S.tamkang);
+const initialSmp = route.sampleAtS(route.spawnS.tamkang);
 const initialLane = LANE_MOTO_OUTBOUND;
 const initialPos = initialSmp.position.clone().addScaledVector(initialSmp.right, initialLane);
 const initialYaw = Math.atan2(initialSmp.tangent.x, initialSmp.tangent.z);
@@ -93,12 +92,12 @@ const initialYaw = Math.atan2(initialSmp.tangent.x, initialSmp.tangent.z);
 let playerVisual: VehicleVisual = buildPlayableVehicle(selectedVehicleId, selectedColorHex, selectedSecondaryHex);
 scene.add(playerVisual.root);
 
-const physics = new VehiclePhysics(getVehicleSpec(selectedVehicleId), initialPos, initialYaw, SPAWN_S.tamkang);
+const physics = new VehiclePhysics(getVehicleSpec(selectedVehicleId), initialPos, initialYaw, route.spawnS.tamkang);
 
-// Race / Time Trial state
+// Race / Full Grand Loop Time Trial state
 let raceState: 'idle' | 'countdown' | 'running' = 'idle';
 let raceStartTimestamp = 0;
-const RACE_FINISH_S = 3070;
+let raceDistanceAccum = 0;
 
 // Traffic light compliance & player-vs-player collision cooldowns
 const crossedRedSet = new Map<number, number>();
@@ -282,7 +281,7 @@ function teleportToLandmark(landmark: SpawnLandmarkId): void {
   const sOffset = (slot - 2.5) * 3.4;
   const latJitter = (slot % 2 === 0 ? -0.65 : 0.65);
 
-  const s = SPAWN_S[landmark] + sOffset;
+  const s = route.wrapS(route.spawnS[landmark] + sOffset);
   const smp = route.sampleAtS(s);
   const spec = getVehicleSpec(selectedVehicleId);
   const lane = (spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND) + latJitter;
@@ -432,6 +431,7 @@ function startRaceLocal(startAtMs: number): void {
   teleportToLandmark('tamkang');
   raceState = 'countdown';
   raceStartTimestamp = startAtMs;
+  raceDistanceAccum = 0;
   raceBannerEl.classList.remove('hidden');
   document.getElementById('btn-start-race')!.classList.add('active');
 }
@@ -445,7 +445,7 @@ function triggerRoomRace(): void {
   }
   const startAt = Date.now() + 3400;
   multiplayer.sendRaceStart(startAt);
-  appendChatMessage('🏁 計時賽', '全員準備！3 秒後從淡江大學出發前往漁人碼頭！');
+  appendChatMessage('🏁 環河大賽', '全員準備！3 秒後從淡江大學山頂出發繞行淡江＆關渡雙橋一圈！');
   startRaceLocal(startAt);
 }
 
@@ -898,10 +898,15 @@ function checkOnlinePeerCollisions(): void {
 function checkTrafficSignalCompliance(prevS: number, currS: number): void {
   const now = performance.now();
   for (const inter of signals.intersections) {
-    const stopOut = inter.s - 7.8;
-    const crossedOut = prevS < stopOut && currS >= stopOut;
-    const stopIn = inter.s + 7.8;
-    const crossedIn = prevS > stopIn && currS <= stopIn;
+    const stopOut = route.wrapS(inter.s - 7.8);
+    const dPrevOut = route.signedDeltaS(stopOut, prevS);
+    const dCurrOut = route.signedDeltaS(stopOut, currS);
+    const crossedOut = dPrevOut < 0 && dPrevOut > -30 && dCurrOut >= 0 && dCurrOut < 30;
+
+    const stopIn = route.wrapS(inter.s + 7.8);
+    const dPrevIn = route.signedDeltaS(stopIn, prevS);
+    const dCurrIn = route.signedDeltaS(stopIn, currS);
+    const crossedIn = dPrevIn > 0 && dPrevIn < 30 && dCurrIn <= 0 && dCurrIn > -30;
 
     if ((crossedOut || crossedIn) && inter.phase === 'red') {
       const lastWarn = crossedRedSet.get(inter.id) ?? 0;
@@ -1019,19 +1024,25 @@ function animate(): void {
       if (remMs <= 0) {
         raceState = 'running';
         lastCountdownNum = -1;
-        showCenterAnnounce('GO! 衝向漁人碼頭!', 1300);
+        raceDistanceAccum = 0;
+        showCenterAnnounce('GO! 環河雙橋出發!', 1300);
       }
       raceTimerEl.textContent = '00:00.00';
     } else if (raceState === 'running') {
+      const stepDelta = route.signedDeltaS(prevS, st.s);
+      if (Math.abs(stepDelta) < 80) {
+        raceDistanceAccum += stepDelta;
+      }
       const raceElapsed = nowMs - raceStartTimestamp;
       raceTimerEl.textContent = formatRaceTime(raceElapsed);
-      const distLeft = Math.max(0, Math.round(RACE_FINISH_S - st.s));
-      raceProgressEl.textContent = `距離漁人碼頭終點：${distLeft.toLocaleString()} m`;
+      const lapTarget = route.totalLength - 40;
+      const distLeft = Math.max(0, Math.round(lapTarget - raceDistanceAccum));
+      raceProgressEl.textContent = `環河剩餘距離：${distLeft.toLocaleString()} m`;
 
-      if (st.s >= RACE_FINISH_S) {
+      if (raceDistanceAccum >= lapTarget) {
         raceState = 'idle';
         document.getElementById('btn-start-race')!.classList.remove('active');
-        showCenterAnnounce(`🏁 抵達情人橋！${formatRaceTime(raceElapsed)}`, 3600);
+        showCenterAnnounce(`🏁 雙橋環河完賽！${formatRaceTime(raceElapsed)}`, 3600);
         multiplayer.sendRaceFinish(raceElapsed);
       }
     }

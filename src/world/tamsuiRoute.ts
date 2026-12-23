@@ -3,30 +3,16 @@ import { RouteSample, RouteZone, SpawnLandmarkId } from '../types';
 
 export const ROAD_HALF_WIDTH = 7.0;      // 14m total asphalt road
 export const SIDEWALK_OUTER = 10.2;      // 3.2m sidewalk each side
-export const LANE_CAR_OUTBOUND = 2.1;    // +right side (往漁人碼頭)
+export const LANE_CAR_OUTBOUND = 2.1;    // +right side (counter-clockwise main loop)
 export const LANE_MOTO_OUTBOUND = 5.1;   // outer slow/motorcycle lane outbound
-export const LANE_CAR_INBOUND = -2.1;    // -right side (往淡江大學)
+export const LANE_CAR_INBOUND = -2.1;    // -right side (opposite flow)
 export const LANE_MOTO_INBOUND = -5.1;   // outer slow/motorcycle lane inbound
 
-export const ROUTE_ZONES: RouteZone[] = [
-  { id: 'tamkang', name: '淡江大學・大學城', roadName: '水源街二段 / 學府路', startS: 0, endS: 460 },
-  { id: 'xuefu', name: '學府路下坡段', roadName: '學府路（往捷運站）', startS: 460, endS: 920 },
-  { id: 'mrt', name: '淡水捷運站・金色水岸', roadName: '中正東路 / 中山路口', startS: 920, endS: 1220 },
-  { id: 'oldstreet', name: '淡水老街・淡水禮拜堂', roadName: '中正路歷史街區', startS: 1220, endS: 1680 },
-  { id: 'fort', name: '紅毛城・淡水海關碼頭', roadName: '中正路一段（河岸古蹟段）', startS: 1680, endS: 2180 },
-  { id: 'lrt', name: '滬尾藝文・淡水輕軌 V26', roadName: '中正路一段 / 沙崙路口', startS: 2180, endS: 2540 },
-  { id: 'guanhai', name: '觀海路海岸林蔭大道', roadName: '觀海路（往漁人碼頭）', startS: 2540, endS: 2920 },
-  { id: 'wharf', name: '淡水漁人碼頭・情人橋', roadName: '漁人碼頭觀海廣場', startS: 2920, endS: 3450 },
-];
-
-export const INTERSECTION_S = [360, 1020, 1560, 2240, 2780];
-
-export const SPAWN_S: Record<SpawnLandmarkId, number> = {
-  tamkang: 75,
-  mrt: 1060,
-  fort: 1840,
-  wharf: 3060,
-};
+export interface BridgeSpan {
+  name: 'danjiang' | 'guandu';
+  startS: number;
+  endS: number;
+}
 
 /**
  * Generates an authentic, high-resolution Taiwanese asphalt texture with:
@@ -43,11 +29,9 @@ function createTaiwanRoadTexture(): THREE.CanvasTexture {
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  // Base dark warm asphalt
   ctx.fillStyle = '#2d3138';
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle asphalt aggregate speckles
   for (let i = 0; i < 16000; i++) {
     const x = Math.random() * w;
     const y = Math.random() * h;
@@ -56,7 +40,6 @@ function createTaiwanRoadTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle darker tire-wear tracks in each lane
   const trackXs = [0.22, 0.35, 0.65, 0.78];
   for (const tx of trackXs) {
     const grad = ctx.createLinearGradient(tx * w - 40, 0, tx * w + 40, 0);
@@ -67,14 +50,12 @@ function createTaiwanRoadTexture(): THREE.CanvasTexture {
     ctx.fillRect(tx * w - 40, 0, 80, h);
   }
 
-  // Solid white outer edge lines (路肩邊線)
+  // Solid white outer edge lines
   ctx.fillStyle = '#e8edf2';
   ctx.fillRect(22, 0, 12, h);
   ctx.fillRect(w - 34, 0, 12, h);
 
-  // Fast / slow (motorcycle) dashed white lane dividers at ±3.8m -> x ≈ 0.228 and 0.772
-  // Wait: road spans -7m (u=0, left/river) to +7m (u=1, right/hill).
-  // ±3.8m maps to u = (7 ± 3.8)/14 => 0.2286 and 0.7714
+  // Fast / slow dashed white lane dividers
   const slowDividerL = Math.round(0.2286 * w);
   const slowDividerR = Math.round(0.7714 * w);
   ctx.fillStyle = 'rgba(235, 240, 246, 0.9)';
@@ -83,19 +64,16 @@ function createTaiwanRoadTexture(): THREE.CanvasTexture {
     ctx.fillRect(slowDividerR - 5, y + 20, 10, 88);
   }
 
-  // Iconic Taiwanese Double Yellow Center Line (雙黃實線)
+  // Taiwanese Double Yellow Center Line (雙黃實線)
   ctx.fillStyle = '#eab308';
   ctx.fillRect(w / 2 - 14, 0, 9, h);
   ctx.fillRect(w / 2 + 5, 0, 9, h);
 
-  // Subtle painted "慢車道" / scooter diamond hint in outer lanes
   ctx.save();
-  ctx.fillStyle = 'rgba(235, 240, 246, 0.32)';
+  ctx.fillStyle = 'rgba(235, 240, 246, 0.30)';
   ctx.font = 'bold 28px "Noto Sans TC", sans-serif';
   ctx.textAlign = 'center';
-  // Outbound slow lane (right side u ~ 0.87)
   ctx.fillText('機慢車優先', w * 0.875, h * 0.5);
-  // Inbound slow lane (left side u ~ 0.125, flipped)
   ctx.translate(w * 0.125, h * 0.5);
   ctx.rotate(Math.PI);
   ctx.fillText('機慢車優先', 0, 0);
@@ -117,7 +95,6 @@ function createSidewalkTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#9b968e';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Warm Tamsui brick paver grid
   ctx.strokeStyle = 'rgba(55, 50, 44, 0.35)';
   ctx.lineWidth = 2;
   for (let y = 0; y < 256; y += 32) {
@@ -133,7 +110,6 @@ function createSidewalkTexture(): THREE.CanvasTexture {
       ctx.stroke();
     }
   }
-  // Subtle red-yellow curb strip along road edge
   ctx.fillStyle = '#c94136';
   ctx.fillRect(0, 0, 14, 256);
 
@@ -145,12 +121,6 @@ function createSidewalkTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Creates a crisp Taiwanese intersection road marking decal:
- * - Green-backed pedestrian zebra crosswalk (綠底行穿線)
- * - White stop lines (停止線)
- * - Authentic Taiwanese Motorcycle Waiting Box (機車停等區) with scooter silhouette!
- */
 function createIntersectionDecalTexture(): THREE.CanvasTexture {
   const w = 1024;
   const h = 1024;
@@ -160,24 +130,18 @@ function createIntersectionDecalTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  // Green crosswalk band across center
+  // Green crosswalk band
   ctx.fillStyle = 'rgba(22, 138, 86, 0.84)';
   ctx.fillRect(24, 415, w - 48, 194);
 
-  // White zebra stripes inside green crosswalk
+  // White zebra stripes
   ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
   for (let x = 48; x < w - 64; x += 72) {
     ctx.fillRect(x, 430, 38, 164);
   }
 
-  // Stop line BEFORE crosswalk for Outbound (right half: u = 0.5..0.97, lower v = before crosswalk)
-  // Note: texture v increases along +s. Outbound travels toward increasing v (top to bottom or bottom to top).
-  // We'll align Plane UV so y=0 (top of canvas) is +s ahead, y=h (bottom) is -s behind!
-  // So Outbound arrives from bottom (y=1024) toward top (y=0) on RIGHT half (x > 512):
   ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
-  // Outbound stop line (y = 650, right half)
   ctx.fillRect(528, 650, 456, 20);
-  // Outbound Motorcycle Waiting Box (機車停等區: y = 670..830, right half!)
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
   ctx.lineWidth = 12;
   ctx.strokeRect(538, 676, 438, 152);
@@ -185,7 +149,6 @@ function createIntersectionDecalTexture(): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.fillText('機車停等區', 756, 768);
 
-  // Inbound arrives from top (y=0) toward bottom (y=1024) on LEFT half (x < 512):
   ctx.fillRect(40, 354, 456, 20);
   ctx.strokeRect(48, 196, 438, 152);
   ctx.save();
@@ -204,50 +167,99 @@ export class TamsuiRoute {
   public readonly curve: THREE.CatmullRomCurve3;
   public readonly totalLength: number;
   public readonly samples: RouteSample[] = [];
-  public readonly sampleSpacing = 2.0; // 2m LUT resolution for instant fast lookup!
+  public readonly sampleSpacing = 2.0;
+
+  // Dynamic landmark arc-lengths computed accurately from the closed spline!
+  public readonly spawnS: Record<SpawnLandmarkId, number>;
+  public readonly zones: RouteZone[];
+  public readonly intersectionS: number[];
+  public readonly intersectionNames: string[];
+  public readonly danjiangBridge: BridgeSpan;
+  public readonly guanduBridge: BridgeSpan;
 
   constructor() {
-    // Real-inspired Tamkang Univ -> Xuefu Rd downhill -> Tamsui MRT -> Old Street -> Fort San Domingo -> Danhai LRT -> Guanhai Rd -> Fisherman's Wharf!
-    // Coordinates: +Z = NW toward Fisherman's Wharf, +X = Left (Tamsui River / West), -X = Right (Hillside / East)
-    const controlPoints = [
-      // Zone 1: 淡江大學校門 & 水源街/學府路 hilltop (Elev 42m -> 35m)
-      new THREE.Vector3(-40, 42.0, 0),
-      new THREE.Vector3(-34, 40.5, 160),
-      new THREE.Vector3(-22, 37.5, 330),
-      // Zone 2: 學府路 sweeping downhill S-curve to 淡水捷運站 (Elev 35m -> 6.5m)
-      new THREE.Vector3(6, 30.0, 500),
-      new THREE.Vector3(28, 20.0, 680),
-      new THREE.Vector3(16, 10.5, 860),
-      new THREE.Vector3(2, 6.2, 1030),    // 淡水捷運站前中正路口
-      // Zone 3: 淡水老街 & 淡水禮拜堂 (Elev 6.2m -> 8.0m hugging the river!)
-      new THREE.Vector3(-8, 6.2, 1220),
-      new THREE.Vector3(-2, 6.8, 1420),
-      new THREE.Vector3(12, 7.6, 1620),   // 中正路/文化路口
-      // Zone 4: 紅毛城 hillside sweep & 海關碼頭 (Elev 8m -> 10.5m -> 6.5m)
-      new THREE.Vector3(4, 10.2, 1840),   // 紅毛城正下方河岸大道
-      new THREE.Vector3(-12, 8.6, 2060),
-      new THREE.Vector3(-4, 6.2, 2260),   // 沙崙路/輕軌V26路口
-      // Zone 5: 觀海路 scenic coastal sweeping curve toward harbor mouth
-      new THREE.Vector3(26, 5.2, 2480),
-      new THREE.Vector3(62, 4.4, 2700),
-      new THREE.Vector3(84, 3.8, 2900),   // 漁人碼頭入口
-      // Zone 6: 淡水漁人碼頭木棧道廣場 & 情人橋畔終點
-      new THREE.Vector3(78, 3.6, 3120),
-      new THREE.Vector3(56, 3.6, 3320),
+    // =========================================================================
+    // AUTHENTIC ~8.0 KM CLOSED GRAND RING CIRCUIT AROUND TAMSUI RIVER ESTUARY!
+    // East Bank (-X): Guandu Bridge -> Mangrove/Zhuwei -> Tamsui MRT
+    //   -> STEEP WINDING MOUNTAIN CLIMB to Tamkang Univ (64m!) -> Downhill S-bends to Old Street
+    //   -> STEEP HISTORIC HILL CLIMB to Fort San Domingo & Aletheia Univ (36m!)
+    //   -> Danhai LRT -> Winding Guanhai Rd -> Fisherman's Wharf & Lover's Bridge
+    // North Crossing (+X): DRIVABLE DANJIANG BRIDGE (36m high single-pylon cable-stayed!)
+    // West Bank (+X): Bali Left Bank -> Winding Guanyin Mtn / Longmi Rd S-curves
+    // South Crossing (-X): DRIVABLE GUANDU BRIDGE (24m bright-red triple steel arch!)
+    // =========================================================================
+    const controlPoints: THREE.Vector3[] = [
+      // --- 1. 淡水捷運站 & 紅樹林濱河彎道 (East Bank South -> Center) ---
+      new THREE.Vector3(-42, 7.5, 480),     // 0: 淡水捷運站前中正東路
+      new THREE.Vector3(-68, 12.0, 620),    // 1: 彎進學府路山腳路口
+
+      // --- 2. 學府路／水源街二段 陡坡盤山彎道 ➔ 淡江大學山頂 (海拔 64m!) ---
+      new THREE.Vector3(-152, 27.5, 710),   // 2: 學府路急爬坡右彎
+      new THREE.Vector3(-252, 46.0, 825),   // 3: 盤山彎道 (大學城外圍)
+      new THREE.Vector3(-318, 62.5, 965),   // 4: 淡江大學山頂校門＆宮燈大道!
+      new THREE.Vector3(-278, 64.0, 1110),  // 5: 淡江大學書卷蛋捲廣場制高點!
+      new THREE.Vector3(-186, 47.0, 1205),  // 6: 大忠街／英專方向盤山急下坡彎道
+      new THREE.Vector3(-96, 25.0, 1280),   // 7: 山坡S彎俯瞰淡水河與觀音山!
+      new THREE.Vector3(-18, 7.2, 1385),    // 8: 接回中正路淡水老街河畔
+
+      // --- 3. 淡水老街 / 中正路 ＆ 淡水禮拜堂 (Curving Riverfront Heritage Street) ---
+      new THREE.Vector3(6, 6.4, 1525),      // 9: 淡水老街＆渡船頭河岸
+      new THREE.Vector3(-16, 7.0, 1665),    // 10: 淡水禮拜堂彎道
+
+      // --- 4. 文化路 ➔ 紅毛城 ➔ 真理街山坡彎道 ➔ 真理大學 (海拔 36m!) ---
+      new THREE.Vector3(-74, 17.5, 1785),   // 11: 紅毛城山腳急爬坡彎道
+      new THREE.Vector3(-155, 31.5, 1895),  // 12: 真理街古蹟紅磚彎道＆阿給老街
+      new THREE.Vector3(-196, 36.5, 2035),  // 13: 真理大學（牛津學堂＆哥德式大禮拜堂）!
+      new THREE.Vector3(-148, 25.0, 2170),  // 14: 淡江高中八角塔旁下坡S彎
+      new THREE.Vector3(-64, 11.5, 2285),   // 15: 新民街接回中正路一段
+      new THREE.Vector3(-12, 6.5, 2410),    // 16: 海關碼頭＆滬尾藝文＆輕軌 V26
+
+      // --- 5. 觀海路海灣S彎 ➔ 漁人碼頭＆情人橋 ---
+      new THREE.Vector3(-44, 5.5, 2570),    // 17: 沙崙彎道
+      new THREE.Vector3(16, 4.4, 2720),     // 18: 觀海路椰林彎道
+      new THREE.Vector3(4, 4.2, 2895),      // 19: 淡水漁人碼頭＆情人橋＆福容飯店!
+
+      // --- 6. 淡江大橋淡水引道 ➔ 飛躍跨海「淡江大橋」(Drivable 36m Cable-Stayed Bridge!) ---
+      new THREE.Vector3(30, 14.5, 3070),    // 20: 淡江大橋淡水端盤旋引道
+      new THREE.Vector3(145, 29.0, 3155),   // 21: 淡江大橋東側橋面爬升
+      new THREE.Vector3(365, 36.5, 3175),   // 22: 淡江大橋單塔主跨正中央 (海拔 36.5m!)
+      new THREE.Vector3(595, 29.5, 3145),   // 23: 淡江大橋西側八里跨距
+      new THREE.Vector3(735, 14.5, 3045),   // 24: 八里端下橋彎道
+
+      // --- 7. 八里左岸 ＆ 觀音山腳龍米路連續山海S彎 (West Bank Winding Scenic Highway!) ---
+      new THREE.Vector3(815, 7.2, 2840),    // 25: 八里左岸公園＆十三行文化風光
+      new THREE.Vector3(762, 6.8, 2580),    // 26: 八里渡船頭老街河岸
+      new THREE.Vector3(845, 12.5, 2310),   // 27: 龍米路三段觀音山腳右彎
+      new THREE.Vector3(775, 9.5, 2030),    // 28: 濱河S彎左切
+      new THREE.Vector3(885, 16.5, 1740),   // 29: 觀音山崖壁景觀大彎
+      new THREE.Vector3(782, 11.0, 1430),   // 30: 龍米路二段高速S彎
+      new THREE.Vector3(872, 15.0, 1110),   // 31: 山腰連續彎道遠眺淡江大學山城!
+      new THREE.Vector3(778, 9.5, 790),     // 32: 龍米路一段濱河彎道
+      new THREE.Vector3(835, 11.5, 480),    // 33: 關渡橋八里端前大彎
+      new THREE.Vector3(765, 13.5, 180),    // 34: 爬上關渡大橋西側彎道引道
+
+      // --- 8. 飛躍經典紅色三連拱「關渡大橋」(Drivable 24m Triple-Arch Red Steel Bridge!) ---
+      new THREE.Vector3(655, 21.5, -20),    // 35: 關渡大橋西拱橋頭
+      new THREE.Vector3(395, 25.0, -78),    // 36: 關渡大橋紅色中主拱最高點 (海拔 25m!)
+      new THREE.Vector3(135, 21.5, -25),    // 37: 關渡大橋東拱橋頭
+      new THREE.Vector3(12, 12.0, 95),      // 38: 淡水竹圍下橋引道
+
+      // --- 9. 竹圍／紅樹林生態濕地彎道 ➔ 回到淡水捷運站 ---
+      new THREE.Vector3(-48, 8.2, 225),     // 39: 民權路＆紅樹林生態保護區彎道
+      new THREE.Vector3(4, 7.0, 355),       // 40: 紅樹林河岸S彎接中正東路
     ];
 
-    this.curve = new THREE.CatmullRomCurve3(controlPoints, false, 'centripetal', 0.5);
+    this.curve = new THREE.CatmullRomCurve3(controlPoints, true, 'centripetal', 0.5);
     this.totalLength = this.curve.getLength();
 
     const up = new THREE.Vector3(0, 1, 0);
-    const numSamples = Math.ceil(this.totalLength / this.sampleSpacing) + 1;
+    const numSamples = Math.ceil(this.totalLength / this.sampleSpacing);
     for (let i = 0; i < numSamples; i++) {
-      const s = Math.min(i * this.sampleSpacing, this.totalLength);
+      const s = i * this.sampleSpacing;
       const u = s / this.totalLength;
       const pos = this.curve.getPointAt(u);
       const tan = this.curve.getTangentAt(u).normalize();
       const horizTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
-      // Right-hand side of road: horizTan × up
       const right = new THREE.Vector3().crossVectors(horizTan, up).normalize();
       const slope = Math.asin(THREE.MathUtils.clamp(tan.y, -0.5, 0.5));
       this.samples.push({
@@ -259,14 +271,125 @@ export class TamsuiRoute {
         slope,
       });
     }
+
+    // Locate key control points accurately along arc-length s
+    const sOfPoint = (idx: number): number => {
+      const target = controlPoints[idx];
+      let bestS = 0;
+      let bestD = Infinity;
+      for (const smp of this.samples) {
+        const d = smp.position.distanceToSquared(target);
+        if (d < bestD) {
+          bestD = d;
+          bestS = smp.s;
+        }
+      }
+      return bestS;
+    };
+
+    const sMrt = sOfPoint(0);
+    const sXuefuFoot = sOfPoint(1);
+    const sTamkangTop = sOfPoint(4);
+    const sTamkangDown = sOfPoint(8);
+    const sOldStreet = sOfPoint(9);
+    const sFortClimb = sOfPoint(11);
+    const sAletheia = sOfPoint(13);
+    const sCustoms = sOfPoint(16);
+    const sWharf = sOfPoint(19);
+    const sDjStart = sOfPoint(20) + 45;
+    const sDjMid = sOfPoint(22);
+    const sDjEnd = sOfPoint(24) - 45;
+    const sBali = sOfPoint(26);
+    const sLongmiMid = sOfPoint(29);
+    const sGdStart = sOfPoint(34) + 55;
+    const sGdMid = sOfPoint(36);
+    const sGdEnd = sOfPoint(38) - 45;
+    const sMangrove = sOfPoint(39);
+
+    this.danjiangBridge = { name: 'danjiang', startS: sDjStart, endS: sDjEnd };
+    this.guanduBridge = { name: 'guandu', startS: sGdStart, endS: sGdEnd };
+
+    this.spawnS = {
+      tamkang: this.wrapS(sTamkangTop + 20),
+      oldstreet: this.wrapS(sOldStreet),
+      aletheia: this.wrapS(sAletheia - 65),
+      wharf: this.wrapS(sWharf - 25),
+      danjiang: this.wrapS(sDjStart + 35),
+      bali: this.wrapS(sBali),
+      guandu: this.wrapS(sGdStart + 25),
+      mangrove: this.wrapS(sMangrove),
+    };
+
+    this.zones = [
+      { id: 'mrt', name: '淡水捷運站・中正東路', roadName: '中正東路 ➔ 準備爬坡上淡大', startS: sMrt, endS: sXuefuFoot + 30 },
+      { id: 'tamkang-climb', name: '學府路盤山爬坡道', roadName: '學府路 / 水源街二段（陡坡上山）', startS: sXuefuFoot + 30, endS: sTamkangTop - 60 },
+      { id: 'tamkang', name: '淡江大學・山頂大學城', roadName: '淡江大學宮燈大道・海拔 64m', startS: sTamkangTop - 60, endS: sTamkangTop + 210 },
+      { id: 'tamkang-down', name: '淡江山坡連續下坡彎道', roadName: '大忠街 ➔ 中正路（俯瞰淡水河）', startS: sTamkangTop + 210, endS: sTamkangDown },
+      { id: 'oldstreet', name: '淡水老街・淡水禮拜堂', roadName: '中正路河畔歷史街區', startS: sTamkangDown, endS: sFortClimb - 30 },
+      { id: 'aletheia', name: '紅毛城・真理大學山坡', roadName: '真理街（牛津學堂・大禮拜堂）', startS: sFortClimb - 30, endS: sCustoms - 70 },
+      { id: 'lrt', name: '海關碼頭・淡海輕軌 V26', roadName: '中正路一段 / 觀海路彎道', startS: sCustoms - 70, endS: sWharf - 90 },
+      { id: 'wharf', name: '淡水漁人碼頭・情人橋', roadName: '漁人碼頭觀海廣場', startS: sWharf - 90, endS: sDjStart },
+      { id: 'danjiang', name: '淡江大橋・跨海斜張主橋', roadName: '淡江大橋（淡水 ➔ 八里 · 36m高空）', startS: sDjStart, endS: sDjEnd },
+      { id: 'bali', name: '八里左岸・渡船頭老街', roadName: '八里左岸濱河公路', startS: sDjEnd, endS: sLongmiMid - 280 },
+      { id: 'longmi', name: '觀音山腳・龍米路連續S彎', roadName: '龍米路三段～一段（山海彎道）', startS: sLongmiMid - 280, endS: sGdStart },
+      { id: 'guandu', name: '關渡大橋・紅色三連拱鋼橋', roadName: '關渡大橋（八里 ➔ 淡水竹圍）', startS: sGdStart, endS: sGdEnd },
+      { id: 'mangrove', name: '竹圍・紅樹林生態濕地', roadName: '民權路 / 中正東路彎道', startS: sGdEnd, endS: this.totalLength },
+    ];
+
+    // 7 Authentic Taiwanese urban traffic light intersections (never on the middle of bridges!)
+    this.intersectionS = [
+      this.wrapS(sMrt + 35),
+      this.wrapS(sTamkangTop - 35),
+      this.wrapS(sOldStreet + 45),
+      this.wrapS(sAletheia + 55),
+      this.wrapS(sCustoms + 25),
+      this.wrapS(sWharf - 45),
+      this.wrapS(sBali + 20),
+    ];
+    this.intersectionNames = [
+      '淡水捷運站・中正東路口',
+      '淡江大學・學府山頂口',
+      '淡水老街・中正文化路口',
+      '真理大學・真理街口',
+      '沙崙路・淡海輕軌 V26 口',
+      '觀海路・漁人碼頭入口',
+      '八里左岸・渡船頭路口',
+    ];
+
+    void sDjMid;
+    void sGdMid;
+  }
+
+  public wrapS(s: number): number {
+    return ((s % this.totalLength) + this.totalLength) % this.totalLength;
+  }
+
+  public signedDeltaS(fromS: number, toS: number): number {
+    let d = this.wrapS(toS) - this.wrapS(fromS);
+    if (d > this.totalLength * 0.5) d -= this.totalLength;
+    if (d < -this.totalLength * 0.5) d += this.totalLength;
+    return d;
+  }
+
+  public isInSpan(s: number, span: BridgeSpan, pad = 0): boolean {
+    const ws = this.wrapS(s);
+    const a = span.startS - pad;
+    const b = span.endS + pad;
+    if (a <= b) return ws >= a && ws <= b;
+    return ws >= a || ws <= b;
+  }
+
+  public isBridgeAtS(s: number, pad = 0): boolean {
+    return this.isInSpan(s, this.danjiangBridge, pad) || this.isInSpan(s, this.guanduBridge, pad);
   }
 
   public sampleAtS(s: number): RouteSample {
-    const clamped = THREE.MathUtils.clamp(s, 0, this.totalLength);
-    const f = clamped / this.sampleSpacing;
-    const i0 = Math.min(Math.floor(f), this.samples.length - 2);
-    const i1 = i0 + 1;
-    const alpha = f - i0;
+    const wrapped = this.wrapS(s);
+    const n = this.samples.length;
+    const f = (wrapped / this.totalLength) * n;
+    const i0 = Math.floor(f) % n;
+    const i1 = (i0 + 1) % n;
+    const alpha = f - Math.floor(f);
     const a = this.samples[i0];
     const b = this.samples[i1];
 
@@ -274,7 +397,7 @@ export class TamsuiRoute {
     const tangent = new THREE.Vector3().lerpVectors(a.tangent, b.tangent, alpha).normalize();
     const right = new THREE.Vector3().lerpVectors(a.right, b.right, alpha).normalize();
     return {
-      s: clamped,
+      s: wrapped,
       position,
       tangent,
       right,
@@ -284,35 +407,17 @@ export class TamsuiRoute {
   }
 
   /**
-   * Fast closest-point projection onto the road spline (local search around hintS if provided).
+   * Closed-loop fast closest-point projection onto the road spline.
    */
   public findClosest(worldPos: THREE.Vector3, hintS?: number): { sample: RouteSample; lateralOffset: number; distSq: number } {
+    const n = this.samples.length;
     let bestIdx = 0;
     let bestDistSq = Infinity;
 
-    let startIdx = 0;
-    let endIdx = this.samples.length - 1;
-
     if (hintS !== undefined) {
-      const center = Math.round(THREE.MathUtils.clamp(hintS, 0, this.totalLength) / this.sampleSpacing);
-      startIdx = Math.max(0, center - 45);
-      endIdx = Math.min(this.samples.length - 1, center + 45);
-    }
-
-    for (let i = startIdx; i <= endIdx; i++) {
-      const p = this.samples[i].position;
-      const dx = worldPos.x - p.x;
-      const dz = worldPos.z - p.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = i;
-      }
-    }
-
-    // Fallback global scan if vehicle warped far away
-    if (bestDistSq > 900 && hintS !== undefined) {
-      for (let i = 0; i < this.samples.length; i++) {
+      const center = Math.round((this.wrapS(hintS) / this.totalLength) * n) % n;
+      for (let off = -65; off <= 65; off++) {
+        const i = ((center + off) % n + n) % n;
         const p = this.samples[i].position;
         const dx = worldPos.x - p.x;
         const dz = worldPos.z - p.z;
@@ -324,7 +429,19 @@ export class TamsuiRoute {
       }
     }
 
-    // Sub-segment refinement
+    if (bestDistSq > 1200 || hintS === undefined) {
+      for (let i = 0; i < n; i++) {
+        const p = this.samples[i].position;
+        const dx = worldPos.x - p.x;
+        const dz = worldPos.z - p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+    }
+
     const base = this.samples[bestIdx];
     const delta = new THREE.Vector3().subVectors(worldPos, base.position);
     const horizTan = new THREE.Vector3(base.tangent.x, 0, base.tangent.z).normalize();
@@ -336,26 +453,31 @@ export class TamsuiRoute {
   }
 
   public getZoneAtS(s: number): RouteZone {
-    for (const z of ROUTE_ZONES) {
-      if (s >= z.startS && s < z.endS) return z;
+    const ws = this.wrapS(s);
+    for (const z of this.zones) {
+      if (z.startS <= z.endS) {
+        if (ws >= z.startS && ws < z.endS) return z;
+      } else {
+        if (ws >= z.startS || ws < z.endS) return z;
+      }
     }
-    return ROUTE_ZONES[ROUTE_ZONES.length - 1];
+    return this.zones[0];
   }
 
   /**
-   * Builds the full road surface, sidewalks, curbs, intersection decals,
-   * river embankment seawall, and hillside terrain stitched cleanly to the road.
+   * Builds the entire closed ~8km asphalt road, sidewalks/bridge railings,
+   * intersection decals, hillside terrain on BOTH Tamsui & Bali banks,
+   * and open river channels beneath Danjiang & Guandu Bridges!
    */
   public buildRoadAndTerrainMeshes(scene: THREE.Scene): void {
-    const stepCount = Math.floor(this.totalLength / 4); // every 4m cross-section
+    const stepCount = Math.floor(this.totalLength / 5); // every 5m cross-section (~1600 segments, buttery 60fps!)
     const roadTex = createTaiwanRoadTexture();
     roadTex.repeat.set(1, this.totalLength / 18);
 
     const sidewalkTex = createSidewalkTexture();
     sidewalkTex.repeat.set(1, this.totalLength / 6);
 
-    // 1. Paved Asphalt Ribbon (-7m .. +7m)
-    const buildRibbon = (
+    const buildClosedRibbon = (
       offsetLeft: number,
       offsetRight: number,
       yOffsetL: number,
@@ -396,14 +518,15 @@ export class TamsuiRoute {
       return mesh;
     };
 
+    // 1. Continuous Closed-Loop Asphalt Highway (-7m .. +7m)
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadTex,
       roughness: 0.84,
       metalness: 0.06,
     });
-    buildRibbon(-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0, 0, roadMat, true);
+    buildClosedRibbon(-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0, 0, roadMat, true);
 
-    // 2. Elevated Taiwanese Sidewalks & Curbs (both sides)
+    // 2. Sidewalks / Bridge Bike-Pedestrian Decks & Curbs
     const sidewalkMat = new THREE.MeshStandardMaterial({
       map: sidewalkTex,
       roughness: 0.9,
@@ -411,132 +534,130 @@ export class TamsuiRoute {
     });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x7c828a, roughness: 0.88 });
 
-    // Right sidewalk (+7.0 to +10.2)
-    buildRibbon(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.16, 0, 0.18, curbMat, true);
-    buildRibbon(ROAD_HALF_WIDTH + 0.16, SIDEWALK_OUTER, 0.18, 0.18, sidewalkMat, true);
+    buildClosedRibbon(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.16, 0, 0.18, curbMat, true);
+    buildClosedRibbon(ROAD_HALF_WIDTH + 0.16, SIDEWALK_OUTER, 0.18, 0.18, sidewalkMat, true);
 
-    // Left sidewalk (-10.2 to -7.0)
-    buildRibbon(-ROAD_HALF_WIDTH - 0.16, -ROAD_HALF_WIDTH, 0.18, 0, curbMat, true);
-    buildRibbon(-SIDEWALK_OUTER, -ROAD_HALF_WIDTH - 0.16, 0.18, 0.18, sidewalkMat, true);
+    buildClosedRibbon(-ROAD_HALF_WIDTH - 0.16, -ROAD_HALF_WIDTH, 0.18, 0, curbMat, true);
+    buildClosedRibbon(-SIDEWALK_OUTER, -ROAD_HALF_WIDTH - 0.16, 0.18, 0.18, sidewalkMat, true);
 
-    // 3. Stitched Right-Side Hillside Terrain (East: Tamkang hill -> Old Street -> Fort San Domingo hill -> coastal flats)
+    // 3. Underside retaining wall / structural box girder beneath road (gives mountain roads & bridges solid mass!)
+    const girderMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.85 });
+    buildClosedRibbon(-SIDEWALK_OUTER, -SIDEWALK_OUTER, -2.4, 0.18, girderMat, false);
+    buildClosedRibbon(SIDEWALK_OUTER, SIDEWALK_OUTER, 0.18, -2.4, girderMat, false);
+
+    // 4. Stitched Land Terrain Strips (SKIPPED over Danjiang & Guandu Bridge river crossings!)
     const hillMat = new THREE.MeshStandardMaterial({
       color: 0x3b5c37,
       roughness: 0.95,
       metalness: 0.02,
       flatShading: true,
     });
-
-    const buildHillsideStrip = () => {
-      const cols = [SIDEWALK_OUTER, 22, 46, 85, 145, 240];
-      const positions: number[] = [];
-      const indices: number[] = [];
-
-      for (let i = 0; i <= stepCount; i++) {
-        const s = (i / stepCount) * this.totalLength;
-        const smp = this.sampleAtS(s);
-        // Stronger hillside around Tamkang (0..700m) and Fort San Domingo (1500..2200m)
-        const tamkangHill = Math.max(0, 1 - s / 950);
-        const fortHill = Math.exp(-Math.pow((s - 1850) / 340, 2));
-        const hillFactor = 0.28 + tamkangHill * 0.95 + fortHill * 0.85;
-
-        for (let c = 0; c < cols.length; c++) {
-          const lat = cols[c];
-          const p = smp.position.clone().addScaledVector(smp.right, lat);
-          if (c === 0) {
-            p.y = smp.elevation + 0.14;
-          } else if (c === 1) {
-            // Flat building lot bench beside sidewalk!
-            p.y = smp.elevation + 0.14 + fortHill * 2.5;
-          } else {
-            const distOut = lat - 22;
-            const wave = Math.sin(s * 0.011 + c * 1.3) * 4.5 + Math.cos(s * 0.005) * 3.5;
-            p.y = smp.elevation + distOut * 0.24 * hillFactor + Math.max(0, wave) * (c * 0.4);
-          }
-          positions.push(p.x, p.y, p.z);
-        }
-
-        if (i < stepCount) {
-          for (let c = 0; c < cols.length - 1; c++) {
-            const a = i * cols.length + c;
-            const b = a + 1;
-            const d = (i + 1) * cols.length + c;
-            const e = d + 1;
-            indices.push(a, b, d, b, e, d);
-          }
-        }
-      }
-
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, hillMat);
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-    };
-    buildHillsideStrip();
-
-    // 4. Stitched Left-Side Riverfront Embankment (West: downhill slope at Tamkang -> stone river seawall dropping into Tamsui River!)
     const seawallMat = new THREE.MeshStandardMaterial({
-      color: 0x6b6f75,
+      color: 0x6b7078,
       roughness: 0.9,
       flatShading: true,
     });
 
-    const buildRiverbankStrip = () => {
-      const positions: number[] = [];
-      const indices: number[] = [];
-      const cols = 4; // -SIDEWALK_OUTER, promenade edge, seawall foot, riverbed
+    const buildLandTerrain = () => {
+      const hillPos: number[] = [];
+      const hillIdx: number[] = [];
+      const bankPos: number[] = [];
+      const bankIdx: number[] = [];
+
+      const hillCols = [SIDEWALK_OUTER, 22, 46, 86, 155, 250];
+      const bankCols = 4;
+
+      // Record per-ring whether it is on land
+      const isLand: boolean[] = [];
 
       for (let i = 0; i <= stepCount; i++) {
         const s = (i / stepCount) * this.totalLength;
         const smp = this.sampleAtS(s);
-        // Wider wooden promenade & harbor plaza at Wharf (s > 2820) & MRT (900..1200)
-        const isWharf = s > 2840;
-        const isHillside = s < 860;
-        const promWidth = isWharf ? 28 : isHillside ? 24 : 15;
+        const onBridge = this.isBridgeAtS(s, 14);
+        isLand.push(!onBridge);
 
-        const p0 = smp.position.clone().addScaledVector(smp.right, -SIDEWALK_OUTER);
-        p0.y = smp.elevation + 0.14;
+        // Right-side hillside (+right: Datun/Tamkang/Aletheia hills on East Bank, Guanyin Mountain on West Bank!)
+        const isBali = smp.position.x > 400;
+        const hillGain = isBali ? 0.42 : 0.24;
 
-        const p1 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promWidth));
-        p1.y = isHillside ? Math.max(4.5, smp.elevation - 5.5) : smp.elevation - 0.12;
-
-        const p2 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promWidth + (isHillside ? 55 : 3.5)));
-        p2.y = isHillside ? 1.8 : -0.8;
-
-        const p3 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promWidth + 95));
-        p3.y = -3.2;
-
-        positions.push(
-          p0.x, p0.y, p0.z,
-          p1.x, p1.y, p1.z,
-          p2.x, p2.y, p2.z,
-          p3.x, p3.y, p3.z
-        );
-
-        if (i < stepCount) {
-          for (let c = 0; c < cols - 1; c++) {
-            const a = i * cols + c;
-            const b = a + 1;
-            const d = (i + 1) * cols + c;
-            const e = d + 1;
-            // Winding for left-going strip so normals face UP
-            indices.push(a, d, b, b, d, e);
+        for (let c = 0; c < hillCols.length; c++) {
+          const lat = hillCols[c];
+          const p = smp.position.clone().addScaledVector(smp.right, lat);
+          if (c === 0) {
+            p.y = smp.elevation + 0.12;
+          } else if (c === 1) {
+            // Flat building lot bench beside sidewalk
+            p.y = smp.elevation + 0.12;
+          } else {
+            const distOut = lat - 22;
+            const wave = Math.sin(s * 0.009 + c * 1.4) * 5.0 + Math.cos(s * 0.004) * 4.0;
+            p.y = smp.elevation + distOut * hillGain + Math.max(0, wave) * (c * 0.45);
           }
+          hillPos.push(p.x, p.y, p.z);
+        }
+
+        // Left-side riverbank / mountain dropoff (-right: always faces Tamsui River!)
+        const highMountain = smp.elevation > 15;
+        const promW = highMountain ? 12 : 15;
+
+        const b0 = smp.position.clone().addScaledVector(smp.right, -SIDEWALK_OUTER);
+        b0.y = smp.elevation + 0.12;
+
+        const b1 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promW));
+        b1.y = highMountain ? smp.elevation - 5.5 : smp.elevation - 0.14;
+
+        const b2 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promW + (highMountain ? 34 : 3.8)));
+        b2.y = highMountain ? Math.max(2.0, smp.elevation - 24) : -1.2;
+
+        const b3 = smp.position.clone().addScaledVector(smp.right, -(SIDEWALK_OUTER + promW + (highMountain ? 68 : 32)));
+        b3.y = -3.4;
+
+        bankPos.push(
+          b0.x, b0.y, b0.z,
+          b1.x, b1.y, b1.z,
+          b2.x, b2.y, b2.z,
+          b3.x, b3.y, b3.z
+        );
+      }
+
+      for (let i = 0; i < stepCount; i++) {
+        // Only stitch triangles where BOTH rings are on land (leaves crisp open river under both bridges!)
+        if (!isLand[i] || !isLand[i + 1]) continue;
+
+        for (let c = 0; c < hillCols.length - 1; c++) {
+          const a = i * hillCols.length + c;
+          const b = a + 1;
+          const d = (i + 1) * hillCols.length + c;
+          const e = d + 1;
+          hillIdx.push(a, b, d, b, e, d);
+        }
+
+        for (let c = 0; c < bankCols - 1; c++) {
+          const a = i * bankCols + c;
+          const b = a + 1;
+          const d = (i + 1) * bankCols + c;
+          const e = d + 1;
+          bankIdx.push(a, d, b, b, d, e);
         }
       }
 
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, seawallMat);
-      mesh.receiveShadow = true;
-      scene.add(mesh);
+      const hGeo = new THREE.BufferGeometry();
+      hGeo.setAttribute('position', new THREE.Float32BufferAttribute(hillPos, 3));
+      hGeo.setIndex(hillIdx);
+      hGeo.computeVertexNormals();
+      const hMesh = new THREE.Mesh(hGeo, hillMat);
+      hMesh.receiveShadow = true;
+      scene.add(hMesh);
+
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPos, 3));
+      bGeo.setIndex(bankIdx);
+      bGeo.computeVertexNormals();
+      const bMesh = new THREE.Mesh(bGeo, seawallMat);
+      bMesh.receiveShadow = true;
+      scene.add(bMesh);
     };
-    buildRiverbankStrip();
+    buildLandTerrain();
 
     // 5. Taiwanese Intersection Road Markings (綠底行穿線 + 停止線 + 機車停等區)
     const decalTex = createIntersectionDecalTexture();
@@ -549,30 +670,17 @@ export class TamsuiRoute {
       polygonOffsetFactor: -2,
     });
 
-    for (const sInt of INTERSECTION_S) {
+    for (const sInt of this.intersectionS) {
       const smp = this.sampleAtS(sInt);
       const decalGeo = new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2 - 0.2, 22);
       const decal = new THREE.Mesh(decalGeo, decalMat);
       decal.position.copy(smp.position);
       decal.position.y += 0.04;
-
-      // Orient plane lying flat along road tangent & slope (+PI so right-half bottom-to-top = outbound!)
       const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
       decal.rotation.order = 'YXZ';
       decal.rotation.y = yaw + Math.PI;
       decal.rotation.x = -Math.PI / 2 + smp.slope;
       scene.add(decal);
-    }
-
-    // 6. Start & End Turnaround Plazas (淡江大學廣場 & 漁人碼頭觀海廣場)
-    const plazaMat = new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.85 });
-    for (const endS of [15, this.totalLength - 20]) {
-      const smp = this.sampleAtS(endS);
-      const disc = new THREE.Mesh(new THREE.CylinderGeometry(20, 21, 0.3, 32), plazaMat);
-      disc.position.copy(smp.position);
-      disc.position.y -= 0.17;
-      disc.receiveShadow = true;
-      scene.add(disc);
     }
   }
 }
