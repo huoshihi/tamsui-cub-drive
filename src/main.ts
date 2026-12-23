@@ -1,0 +1,877 @@
+import './style.css';
+import * as THREE from 'three';
+import {
+  CameraMode,
+  InputState,
+  SpawnLandmarkId,
+  TimeOfDay,
+  VehicleCategory,
+  VehicleId,
+  VehicleVisual,
+} from './types';
+import { VEHICLE_CATALOG, getVehicleSpec } from './config/vehicles';
+import { buildPlayableVehicle } from './vehicles/carBuilder';
+import {
+  TamsuiRoute,
+  LANE_CAR_OUTBOUND,
+  LANE_MOTO_OUTBOUND,
+  SPAWN_S,
+} from './world/tamsuiRoute';
+import { createTamsuiEnvironment } from './world/environment';
+import { buildTamsuiScenery } from './world/tamsuiScenery';
+import { TrafficLightSystem } from './world/trafficLights';
+import { TrafficManager } from './world/trafficManager';
+import { VehiclePhysics } from './physics/vehiclePhysics';
+import { EngineAudio } from './audio/engineAudio';
+import { MultiplayerManager } from './net/multiplayer';
+import { TamsuiMinimap } from './ui/minimap';
+
+// =========================================================================
+// INITIALIZE THREE.JS RENDERER & SCENE
+// =========================================================================
+const container = document.getElementById('canvas-container')!;
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 3600);
+
+// Build Tamsui World (Tamkang University -> Fisherman's Wharf)
+const env = createTamsuiEnvironment(scene);
+const route = new TamsuiRoute();
+route.buildRoadAndTerrainMeshes(scene);
+const scenery = buildTamsuiScenery(scene, route, env);
+const signals = new TrafficLightSystem(scene, route);
+const traffic = new TrafficManager(scene, route, signals);
+const audio = new EngineAudio();
+const minimap = new TamsuiMinimap(
+  document.getElementById('minimap-canvas') as HTMLCanvasElement,
+  route
+);
+const multiplayer = new MultiplayerManager(
+  scene,
+  document.getElementById('nameplates-layer')!
+);
+
+// =========================================================================
+// APPLICATION STATE
+// =========================================================================
+let inLobby = true;
+let selectedCategory: 'all' | VehicleCategory = 'all';
+let selectedVehicleId: VehicleId = 'trail-cub-125';
+let selectedColorHex = getVehicleSpec('trail-cub-125').defaultColor;
+let selectedSecondaryHex: string | undefined = getVehicleSpec('trail-cub-125').swatches[0].secondary;
+let selectedSpawn: SpawnLandmarkId = 'tamkang';
+let timeOfDay: TimeOfDay = 'sunset';
+let cameraMode: CameraMode = 'chase';
+
+// Orbit drag angles (start on hero front-right 3/4 view showcasing headlight, forks & scrambler exhaust!)
+let orbitYaw = -2.32;
+let orbitPitch = 0.20;
+let isDraggingCanvas = false;
+let dragStartX = 0;
+let dragStartY = 0;
+
+// Smooth chase camera state
+const camCurrentPos = new THREE.Vector3();
+const camCurrentLook = new THREE.Vector3();
+
+// Player vehicle & physics
+const initialSmp = route.sampleAtS(SPAWN_S.tamkang);
+const initialLane = LANE_MOTO_OUTBOUND;
+const initialPos = initialSmp.position.clone().addScaledVector(initialSmp.right, initialLane);
+const initialYaw = Math.atan2(initialSmp.tangent.x, initialSmp.tangent.z);
+
+let playerVisual: VehicleVisual = buildPlayableVehicle(selectedVehicleId, selectedColorHex, selectedSecondaryHex);
+scene.add(playerVisual.root);
+
+const physics = new VehiclePhysics(getVehicleSpec(selectedVehicleId), initialPos, initialYaw, SPAWN_S.tamkang);
+
+// Race / Time Trial state
+let raceState: 'idle' | 'countdown' | 'running' = 'idle';
+let raceStartTimestamp = 0;
+const RACE_FINISH_S = 3070;
+
+// Traffic light compliance tracker
+const crossedRedSet = new Map<number, number>();
+let toastTimer: number | null = null;
+
+// =========================================================================
+// DOM ELEMENTS & HELPERS
+// =========================================================================
+const lobbyOverlay = document.getElementById('lobby-overlay')!;
+const hudEl = document.getElementById('hud')!;
+const vehicleGridEl = document.getElementById('vehicle-grid')!;
+const swatchesEl = document.getElementById('color-swatches')!;
+const inputNickname = document.getElementById('input-nickname') as HTMLInputElement;
+const inputRoom = document.getElementById('input-room') as HTMLInputElement;
+const hudZone = document.getElementById('hud-zone')!;
+const hudSubzone = document.getElementById('hud-subzone')!;
+const hudSpeed = document.getElementById('hud-speed')!;
+const hudGear = document.getElementById('hud-gear')!;
+const hudLean = document.getElementById('hud-lean')!;
+const hudRpm = document.getElementById('hud-rpm')!;
+const hudVehicleName = document.getElementById('hud-vehicle-name')!;
+const rpmArc = document.getElementById('rpm-arc')!;
+const indLight = document.getElementById('ind-light')!;
+const indLeft = document.getElementById('ind-left')!;
+const indRight = document.getElementById('ind-right')!;
+const indBrake = document.getElementById('ind-brake')!;
+const netDot = document.getElementById('net-dot')!;
+const hudRoomCode = document.getElementById('hud-room-code')!;
+const hudPlayerCount = document.getElementById('hud-player-count')!;
+const netTransportLabel = document.getElementById('net-transport-label')!;
+const playerListEl = document.getElementById('player-list')!;
+const playersDrawer = document.getElementById('players-drawer')!;
+const chatFeedEl = document.getElementById('chat-feed')!;
+const signalToastEl = document.getElementById('signal-toast')!;
+const raceBannerEl = document.getElementById('race-banner')!;
+const raceTimerEl = document.getElementById('race-timer')!;
+const raceProgressEl = document.getElementById('race-progress')!;
+const centerAnnounceEl = document.getElementById('center-announce')!;
+
+// Parse URL ?room=XXXX parameter so shared links auto-join the exact room!
+const urlParams = new URLSearchParams(window.location.search);
+const savedNick = localStorage.getItem('tamsui_nick') || `淡江騎士${Math.floor(10 + Math.random() * 89)}`;
+inputNickname.value = savedNick;
+inputRoom.value = (urlParams.get('room') || localStorage.getItem('tamsui_room') || 'TAMSUI-01').toUpperCase();
+
+function showToast(msg: string, variant: 'warn' | 'ok' | 'info' = 'warn'): void {
+  signalToastEl.textContent = msg;
+  signalToastEl.className = `signal-toast ${variant === 'ok' ? 'ok' : variant === 'info' ? 'info' : ''}`;
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    signalToastEl.classList.add('hidden');
+  }, 2600);
+}
+
+function showCenterAnnounce(text: string, durationMs = 1300): void {
+  centerAnnounceEl.textContent = text;
+  centerAnnounceEl.classList.remove('hidden');
+  window.setTimeout(() => {
+    if (centerAnnounceEl.textContent === text) {
+      centerAnnounceEl.classList.add('hidden');
+    }
+  }, durationMs);
+}
+
+function appendChatMessage(sender: string, text: string): void {
+  const row = document.createElement('div');
+  row.className = 'chat-msg';
+  const strong = document.createElement('strong');
+  strong.textContent = sender;
+  row.appendChild(strong);
+  row.appendChild(document.createTextNode(text));
+  chatFeedEl.appendChild(row);
+  while (chatFeedEl.children.length > 5) {
+    chatFeedEl.firstElementChild?.remove();
+  }
+  window.setTimeout(() => row.remove(), 9000);
+}
+
+function formatRaceTime(ms: number): string {
+  const totalSec = Math.max(0, ms) / 1000;
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const cs = Math.floor((ms % 1000) / 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+function copyInviteLink(): void {
+  const code = (inputRoom.value.trim().toUpperCase() || 'TAMSUI-01').replace(/[^A-Z0-9_-]/g, '');
+  inputRoom.value = code;
+  const u = new URL(window.location.href);
+  u.searchParams.set('room', code);
+  window.history.replaceState({}, '', u.toString());
+  if (navigator.clipboard) {
+    void navigator.clipboard.writeText(u.toString());
+  }
+  showToast(`🔗 已複製房間連結（房號 ${code}），貼給朋友或開新分頁即可同房！`, 'info');
+}
+
+// =========================================================================
+// VEHICLE SELECTION & SWAPPING
+// =========================================================================
+function rebuildPlayerVehicle(): void {
+  scene.remove(playerVisual.root);
+  playerVisual = buildPlayableVehicle(selectedVehicleId, selectedColorHex, selectedSecondaryHex);
+  // Hide rider in garage showroom so every Cub mechanical detail (exhaust, cargo rack, engine fins, saddle) shines unobstructed!
+  if (playerVisual.riderGroup) {
+    playerVisual.riderGroup.visible = !inLobby && cameraMode !== 'cockpit';
+  }
+  scene.add(playerVisual.root);
+  const spec = getVehicleSpec(selectedVehicleId);
+  physics.setSpec(spec);
+  audio.setEngineType(spec.engineType);
+  hudVehicleName.textContent = spec.name.split(' ')[0];
+  updateVehicleSpecUI();
+  applyLightingToVehicles();
+}
+
+function updateVehicleSpecUI(): void {
+  const sp = getVehicleSpec(selectedVehicleId);
+  document.getElementById('spec-name')!.textContent = sp.name;
+  document.getElementById('spec-tag')!.textContent = sp.tag;
+  document.getElementById('spec-desc')!.textContent = sp.description;
+  (document.getElementById('bar-speed') as HTMLElement).style.width = `${sp.statSpeed}%`;
+  (document.getElementById('bar-accel') as HTMLElement).style.width = `${sp.statAccel}%`;
+  (document.getElementById('bar-handling') as HTMLElement).style.width = `${sp.statHandling}%`;
+
+  // Render paint swatches
+  swatchesEl.innerHTML = '';
+  for (const sw of sp.swatches) {
+    const btn = document.createElement('button');
+    btn.className = `swatch-btn ${sw.hex.toLowerCase() === selectedColorHex.toLowerCase() ? 'active' : ''}`;
+    btn.innerHTML = `<span class="swatch-dot" style="background:${sw.hex}"></span><span>${sw.name}</span>`;
+    btn.onclick = () => {
+      selectedColorHex = sw.hex;
+      selectedSecondaryHex = sw.secondary;
+      playerVisual.setColor(sw.hex, sw.secondary);
+      updateVehicleSpecUI();
+    };
+    swatchesEl.appendChild(btn);
+  }
+}
+
+function renderVehicleCards(): void {
+  vehicleGridEl.innerHTML = '';
+  const list = VEHICLE_CATALOG.filter(
+    (v) => selectedCategory === 'all' || v.category === selectedCategory
+  );
+  for (const v of list) {
+    const card = document.createElement('button');
+    card.className = `vehicle-card ${v.id === selectedVehicleId ? 'active' : ''}`;
+    card.innerHTML = `
+      <div class="vc-left">
+        <div class="vc-icon">${v.icon}</div>
+        <div>
+          <div class="vc-name">${v.name}</div>
+          <div class="vc-sub">${v.subtitle}</div>
+        </div>
+      </div>
+      <span class="vc-badge ${v.category === 'moto' ? 'cub' : ''}">${v.category === 'moto' ? 'MOTO' : 'CAR'}</span>
+    `;
+    card.onclick = () => {
+      selectedVehicleId = v.id;
+      selectedColorHex = v.defaultColor;
+      selectedSecondaryHex = v.swatches[0]?.secondary;
+      rebuildPlayerVehicle();
+      renderVehicleCards();
+    };
+    vehicleGridEl.appendChild(card);
+  }
+}
+
+function teleportToLandmark(landmark: SpawnLandmarkId): void {
+  // Deterministic staggered formation offset per clientId so multiple players warping together park neatly beside each other!
+  let hash = 0;
+  for (let i = 0; i < multiplayer.clientId.length; i++) {
+    hash = (hash * 31 + multiplayer.clientId.charCodeAt(i)) | 0;
+  }
+  const slot = Math.abs(hash) % 6;
+  const sOffset = (slot - 2.5) * 3.4;
+  const latJitter = (slot % 2 === 0 ? -0.65 : 0.65);
+
+  const s = SPAWN_S[landmark] + sOffset;
+  const smp = route.sampleAtS(s);
+  const spec = getVehicleSpec(selectedVehicleId);
+  const lane = (spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND) + latJitter;
+  const pos = smp.position.clone().addScaledVector(smp.right, lane);
+  const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
+  physics.teleport(pos, yaw, s, lane);
+  snapChaseCamera();
+}
+
+function applyLightingToVehicles(): void {
+  const isDark = timeOfDay === 'night' || timeOfDay === 'sunset';
+  physics.state.lightsOn = isDark;
+  traffic.setHeadlightsIntensity(timeOfDay === 'night' ? 3.2 : timeOfDay === 'sunset' ? 1.5 : 0.45);
+}
+
+function setTimePreset(tod: TimeOfDay): void {
+  timeOfDay = tod;
+  env.setTimeOfDay(tod);
+  applyLightingToVehicles();
+  const labelMap: Record<TimeOfDay, string> = {
+    sunset: '🌅 夕陽',
+    day: '☀️ 午後',
+    night: '🌃 夜景',
+  };
+  document.getElementById('btn-time-cycle')!.textContent = labelMap[tod];
+  document.querySelectorAll('.time-btn').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-time') === tod);
+  });
+}
+
+function snapChaseCamera(): void {
+  const st = physics.state;
+  const back = new THREE.Vector3(-Math.sin(st.yaw), 0, -Math.cos(st.yaw));
+  camCurrentPos.copy(st.position).addScaledVector(back, 5.2).add(new THREE.Vector3(0, 2.5, 0));
+  camCurrentLook.copy(st.position).add(new THREE.Vector3(0, 1.1, 0));
+}
+
+// =========================================================================
+// MULTIPLAYER ROOM UI SYNC
+// =========================================================================
+function renderPlayerList(): void {
+  const total = 1 + multiplayer.peers.size;
+  hudPlayerCount.textContent = `${total} 人在線`;
+  hudRoomCode.textContent = multiplayer.roomCode;
+
+  playerListEl.innerHTML = '';
+
+  // Self row
+  const selfSpec = getVehicleSpec(selectedVehicleId);
+  const selfRow = document.createElement('div');
+  selfRow.className = 'player-row self';
+  selfRow.innerHTML = `
+    <div class="player-meta">
+      <span class="player-swatch" style="background:${selectedColorHex}"></span>
+      <div>
+        <div class="player-name">${multiplayer.nickname} (你)</div>
+        <div class="player-veh">${selfSpec.name.split(' ')[0]}</div>
+      </div>
+    </div>
+    <span style="font-size:10px;color:#fdba74;">駕駛中</span>
+  `;
+  playerListEl.appendChild(selfRow);
+
+  // Remote peers in the same room!
+  for (const peer of multiplayer.peers.values()) {
+    const pSpec = getVehicleSpec(peer.veh);
+    const dist = Math.round(physics.state.position.distanceTo(peer.pos));
+    const row = document.createElement('div');
+    row.className = 'player-row';
+    row.innerHTML = `
+      <div class="player-meta">
+        <span class="player-swatch" style="background:${peer.color}"></span>
+        <div>
+          <div class="player-name"></div>
+          <div class="player-veh">${pSpec.name.split(' ')[0]} · ${dist}m</div>
+        </div>
+      </div>
+    `;
+    row.querySelector('.player-name')!.textContent = peer.name;
+
+    const tpBtn = document.createElement('button');
+    tpBtn.className = 'tp-peer-btn';
+    tpBtn.textContent = '找他';
+    tpBtn.onclick = () => {
+      const proj = route.findClosest(peer.pos);
+      const offsetPos = peer.pos.clone().addScaledVector(proj.sample.right, -2.2);
+      physics.teleport(offsetPos, peer.yaw, proj.sample.s, proj.lateralOffset - 2.2);
+      snapChaseCamera();
+      showToast(`✨ 已傳送到 ${peer.name} 身旁！`, 'ok');
+    };
+    row.appendChild(tpBtn);
+    playerListEl.appendChild(row);
+  }
+}
+
+multiplayer.onStatusChange = (online, label) => {
+  netTransportLabel.textContent = label;
+  netDot.className = `net-dot ${online ? 'online' : 'local'}`;
+};
+multiplayer.onPeersChanged = () => renderPlayerList();
+multiplayer.onChatMessage = (pkt) => {
+  if (pkt.type === 'race-finish' && pkt.raceTimeMs) {
+    appendChatMessage('🏁 完賽', `${pkt.name} 抵達漁人碼頭！成績 ${formatRaceTime(pkt.raceTimeMs)}`);
+  } else if (pkt.text) {
+    appendChatMessage(pkt.name, pkt.text);
+  }
+};
+multiplayer.onRaceStart = (startAt, initiator) => {
+  appendChatMessage('🏁 房間競賽', `${initiator} 發起了淡大➔漁人碼頭計時賽！`);
+  if (!inLobby) {
+    startRaceLocal(startAt);
+  }
+};
+
+// =========================================================================
+// RACE / TIME TRIAL LOGIC
+// =========================================================================
+function startRaceLocal(startAtMs: number): void {
+  teleportToLandmark('tamkang');
+  raceState = 'countdown';
+  raceStartTimestamp = startAtMs;
+  raceBannerEl.classList.remove('hidden');
+  document.getElementById('btn-start-race')!.classList.add('active');
+}
+
+function triggerRoomRace(): void {
+  if (raceState !== 'idle') {
+    raceState = 'idle';
+    raceBannerEl.classList.add('hidden');
+    document.getElementById('btn-start-race')!.classList.remove('active');
+    return;
+  }
+  const startAt = Date.now() + 3400;
+  multiplayer.sendRaceStart(startAt);
+  appendChatMessage('🏁 計時賽', '全員準備！3 秒後從淡江大學出發前往漁人碼頭！');
+  startRaceLocal(startAt);
+}
+
+// =========================================================================
+// INPUT CONTROLS (KEYBOARD + TOUCH + MOUSE DRAG)
+// =========================================================================
+const keys = new Set<string>();
+const touchInput = { left: false, right: false, gas: false, brake: false, horn: false };
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement?.tagName === 'INPUT') return;
+  const code = e.code;
+  keys.add(code);
+
+  if (inLobby) return;
+  if (code === 'KeyC') cycleCamera();
+  if (code === 'KeyL') {
+    physics.state.lightsOn = !physics.state.lightsOn;
+    showToast(physics.state.lightsOn ? '💡 大燈已開啟' : '💡 大燈已關閉', 'info');
+  }
+  if (code === 'KeyR') {
+    const smp = route.sampleAtS(physics.state.s);
+    const lane = getVehicleSpec(selectedVehicleId).category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
+    const pos = smp.position.clone().addScaledVector(smp.right, lane);
+    physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
+    showToast('🔄 已重置回車道', 'info');
+  }
+  if (code === 'KeyG') openGarage();
+});
+
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+});
+
+// Mouse / touch drag for 360° Showroom & Orbit Photo Camera
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  isDraggingCanvas = true;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!isDraggingCanvas) return;
+  const dx = e.clientX - dragStartX;
+  const dy = e.clientY - dragStartY;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  orbitYaw -= dx * 0.008;
+  orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.06, 0.72);
+});
+window.addEventListener('pointerup', () => {
+  isDraggingCanvas = false;
+});
+
+function bindTouchBtn(id: string, key: keyof typeof touchInput): void {
+  const el = document.getElementById(id)!;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    touchInput[key] = true;
+  });
+  const off = () => (touchInput[key] = false);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointercancel', off);
+  el.addEventListener('pointerleave', off);
+}
+bindTouchBtn('touch-left', 'left');
+bindTouchBtn('touch-right', 'right');
+bindTouchBtn('touch-gas', 'gas');
+bindTouchBtn('touch-brake', 'brake');
+bindTouchBtn('touch-horn', 'horn');
+
+function readInput(): InputState {
+  if (inLobby || raceState === 'countdown') {
+    return { throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false, horn: false };
+  }
+  const throttle = keys.has('KeyW') || keys.has('ArrowUp') || touchInput.gas ? 1 : 0;
+  const brake = keys.has('KeyS') || keys.has('ArrowDown') || touchInput.brake ? 1 : 0;
+  const left = keys.has('KeyA') || keys.has('ArrowLeft') || touchInput.left ? 1 : 0;
+  const right = keys.has('KeyD') || keys.has('ArrowRight') || touchInput.right ? 1 : 0;
+  return {
+    throttle,
+    brake,
+    steer: left - right,
+    handbrake: keys.has('Space'),
+    boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    horn: keys.has('KeyH') || touchInput.horn,
+  };
+}
+
+// =========================================================================
+// UI EVENT WIRING
+// =========================================================================
+function cycleCamera(): void {
+  const modes: CameraMode[] = ['chase', 'cinematic', 'cockpit', 'orbit'];
+  const labels: Record<CameraMode, string> = {
+    chase: '🎥 追尾視角',
+    cinematic: '🎬 低角運鏡',
+    cockpit: '🏍️ 第一人稱車把',
+    orbit: '📷 自由環景',
+  };
+  const next = modes[(modes.indexOf(cameraMode) + 1) % modes.length];
+  cameraMode = next;
+  document.getElementById('btn-cam-cycle')!.textContent = labels[next];
+  if (playerVisual.riderGroup) {
+    playerVisual.riderGroup.visible = next !== 'cockpit';
+  }
+}
+
+function openGarage(): void {
+  inLobby = true;
+  orbitYaw = -2.32;
+  orbitPitch = 0.20;
+  lobbyOverlay.classList.remove('hidden');
+  hudEl.classList.add('hidden');
+  if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
+  physics.state.speed = 0;
+}
+
+function enterStreet(): void {
+  audio.init();
+  const nick = inputNickname.value.trim() || '淡江騎士';
+  const room = (inputRoom.value.trim().toUpperCase() || 'TAMSUI-01').replace(/[^A-Z0-9_-]/g, '');
+  inputNickname.value = nick;
+  inputRoom.value = room;
+  localStorage.setItem('tamsui_nick', nick);
+  localStorage.setItem('tamsui_room', room);
+
+  inLobby = false;
+  lobbyOverlay.classList.add('hidden');
+  hudEl.classList.remove('hidden');
+
+  if (playerVisual.riderGroup) {
+    playerVisual.riderGroup.visible = cameraMode !== 'cockpit';
+  }
+
+  teleportToLandmark(selectedSpawn);
+  multiplayer.joinRoom(room, nick);
+  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+  renderPlayerList();
+}
+
+// Category filter buttons
+document.querySelectorAll('.cat-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedCategory = btn.getAttribute('data-cat') as 'all' | VehicleCategory;
+    document.querySelectorAll('.cat-tab').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderVehicleCards();
+  });
+});
+
+// Time of day tabs in lobby
+document.querySelectorAll('.time-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    setTimePreset(btn.getAttribute('data-time') as TimeOfDay);
+  });
+});
+
+// Spawn landmark tabs in lobby
+document.querySelectorAll('.spawn-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedSpawn = btn.getAttribute('data-spawn') as SpawnLandmarkId;
+    document.querySelectorAll('.spawn-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    teleportToLandmark(selectedSpawn);
+  });
+});
+
+document.getElementById('btn-start-drive')!.addEventListener('click', enterStreet);
+document.getElementById('btn-copy-link')!.addEventListener('click', copyInviteLink);
+document.getElementById('btn-hud-copy')!.addEventListener('click', copyInviteLink);
+document.getElementById('btn-cam-cycle')!.addEventListener('click', cycleCamera);
+document.getElementById('btn-open-garage')!.addEventListener('click', openGarage);
+document.getElementById('btn-start-race')!.addEventListener('click', triggerRoomRace);
+
+document.getElementById('btn-time-cycle')!.addEventListener('click', () => {
+  const order: TimeOfDay[] = ['sunset', 'day', 'night'];
+  setTimePreset(order[(order.indexOf(timeOfDay) + 1) % order.length]);
+});
+
+document.getElementById('btn-sound-toggle')!.addEventListener('click', () => {
+  audio.init();
+  audio.setMuted(!audio.muted);
+  document.getElementById('btn-sound-toggle')!.textContent = audio.muted ? '🔇 靜音' : '🔊 音效開';
+});
+
+document.getElementById('btn-toggle-players')!.addEventListener('click', () => {
+  playersDrawer.classList.toggle('hidden');
+});
+
+document.querySelectorAll('.warp-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const lm = btn.getAttribute('data-warp') as SpawnLandmarkId;
+    teleportToLandmark(lm);
+    showToast(`📍 已快速傳送至 ${btn.textContent}`, 'info');
+  });
+});
+
+document.querySelectorAll('.ping-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const txt = btn.getAttribute('data-ping') || '';
+    multiplayer.sendChat(txt);
+  });
+});
+
+// Initial UI setup
+if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
+renderVehicleCards();
+updateVehicleSpecUI();
+teleportToLandmark('tamkang');
+setTimePreset('sunset');
+
+// Connect in background immediately so room status is warm
+multiplayer.joinRoom(inputRoom.value, inputNickname.value);
+
+// =========================================================================
+// MAIN ANIMATION LOOP
+// =========================================================================
+const clock = new THREE.Clock();
+let lastCountdownNum = -1;
+let peerListRefreshAcc = 0;
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+function updateCamera(dt: number, elapsed: number): void {
+  const st = physics.state;
+  const spec = getVehicleSpec(selectedVehicleId);
+  const isMoto = spec.category === 'moto';
+
+  if (inLobby) {
+    // Gorgeous 360° interactive Showroom Orbit right on the Tamsui scenic spot!
+    if (!isDraggingCanvas) {
+      orbitYaw += dt * 0.24;
+    }
+    const radius = isMoto ? 3.25 : 5.4;
+    const target = st.position.clone().add(new THREE.Vector3(0, isMoto ? 0.85 : 1.0, 0));
+    camera.position.set(
+      target.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
+      target.y + Math.sin(orbitPitch) * radius + 0.35,
+      target.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * radius
+    );
+    camera.lookAt(target);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 46, Math.min(1, dt * 6));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  const fwd = new THREE.Vector3(Math.sin(st.yaw), 0, Math.cos(st.yaw));
+  const right = new THREE.Vector3(-Math.cos(st.yaw), 0, Math.sin(st.yaw));
+
+  if (cameraMode === 'cockpit') {
+    // True 1st-person motorcycle handlebar / car cockpit view!
+    const eyeLocal = playerVisual.firstPersonOffset.clone();
+    // Apply vehicle body pitch & lean to eye offset
+    eyeLocal.applyEuler(new THREE.Euler(st.pitch, 0, st.lean, 'YXZ'));
+    eyeLocal.applyAxisAngle(new THREE.Vector3(0, 1, 0), st.yaw);
+    camera.position.copy(st.position).add(eyeLocal);
+
+    const lookAhead = st.position
+      .clone()
+      .addScaledVector(fwd, 14)
+      .add(new THREE.Vector3(0, (isMoto ? 0.55 : 1.0) - Math.sin(st.pitch) * 14, 0));
+    camera.lookAt(lookAhead);
+    // Subtle authentic helmet bank in corners!
+    camera.rotation.z += st.lean * 0.28;
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 72 + Math.abs(st.speed) * 0.25, Math.min(1, dt * 6));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  if (cameraMode === 'orbit') {
+    const rad = isMoto ? 4.4 : 6.8;
+    const tgt = st.position.clone().add(new THREE.Vector3(0, 1.0, 0));
+    camera.position.set(
+      tgt.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * rad,
+      tgt.y + Math.sin(orbitPitch) * rad + 0.4,
+      tgt.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * rad
+    );
+    camera.lookAt(tgt);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 54, Math.min(1, dt * 6));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  // Smooth Chase / Low-Slung Cinematic Camera
+  const isCine = cameraMode === 'cinematic';
+  const dist = isMoto ? (isCine ? 3.45 : 4.6) : isCine ? 5.6 : 6.8;
+  const height = isMoto ? (isCine ? 1.55 : 2.25) : isCine ? 1.9 : 2.65;
+  const sideOffset = isCine ? 0.85 : 0;
+
+  const desiredPos = st.position
+    .clone()
+    .addScaledVector(fwd, -dist)
+    .addScaledVector(right, sideOffset)
+    .add(new THREE.Vector3(0, height, 0));
+  const desiredLook = st.position
+    .clone()
+    .addScaledVector(fwd, 9.0)
+    .add(new THREE.Vector3(0, isMoto ? 1.15 : 1.25, 0));
+
+  const smooth = Math.min(1, dt * 7.8);
+  camCurrentPos.lerp(desiredPos, smooth);
+  camCurrentLook.lerp(desiredLook, Math.min(1, dt * 10));
+
+  // Prevent camera clipping below road elevation
+  const minCamY = st.position.y + 0.7;
+  if (camCurrentPos.y < minCamY) camCurrentPos.y = minCamY;
+
+  camera.position.copy(camCurrentPos);
+  camera.lookAt(camCurrentLook);
+
+  // Subtle dynamic FOV rush at speed
+  const targetFov = 56 + Math.min(14, Math.abs(st.speed) * 0.34);
+  camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5));
+  camera.updateProjectionMatrix();
+  void elapsed;
+}
+
+function checkTrafficSignalCompliance(prevS: number, currS: number): void {
+  const now = performance.now();
+  for (const inter of signals.intersections) {
+    const stopOut = inter.s - 7.8;
+    const crossedOut = prevS < stopOut && currS >= stopOut;
+    const stopIn = inter.s + 7.8;
+    const crossedIn = prevS > stopIn && currS <= stopIn;
+
+    if ((crossedOut || crossedIn) && inter.phase === 'red') {
+      const lastWarn = crossedRedSet.get(inter.id) ?? 0;
+      if (now - lastWarn > 8000) {
+        crossedRedSet.set(inter.id, now);
+        showToast(`🚦 闖紅燈警告！${inter.name} 尚餘 ${inter.remainingSec} 秒`, 'warn');
+      }
+    }
+  }
+}
+
+function animate(): void {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+  const nowMs = Date.now();
+
+  // 1. Update synchronized Tamsui traffic lights, living landmarks & AI street traffic
+  signals.update(nowMs);
+  scenery.update(elapsed, dt);
+  traffic.update(dt, physics.state.position, physics.state.s, physics.state.lateralOffset);
+
+  // 2. Update local vehicle physics
+  const input = readInput();
+  const prevS = physics.state.s;
+  if (!inLobby) {
+    physics.update(dt, input, route, traffic.agents);
+    checkTrafficSignalCompliance(prevS, physics.state.s);
+  }
+
+  // 3. Apply physics state to local 3D vehicle visual
+  const st = physics.state;
+  playerVisual.root.position.copy(st.position);
+  playerVisual.root.rotation.set(0, st.yaw, 0);
+  playerVisual.bodyGroup.rotation.set(st.pitch, 0, st.lean);
+
+  if (playerVisual.steeringGroup) {
+    playerVisual.steeringGroup.rotation.y = st.steerAngle;
+  }
+  if (playerVisual.frontWheelSteerL && playerVisual.frontWheelSteerR) {
+    playerVisual.frontWheelSteerL.rotation.y = st.steerAngle;
+    playerVisual.frontWheelSteerR.rotation.y = st.steerAngle;
+  }
+  for (const w of playerVisual.spinWheels) {
+    w.rotation.x = st.wheelSpin;
+  }
+  for (const bm of playerVisual.brakeLights) {
+    bm.emissiveIntensity = st.braking ? 3.8 : 0.7;
+  }
+  for (const hm of playerVisual.headlightMats) {
+    hm.emissiveIntensity = st.lightsOn ? 2.6 : 0.35;
+  }
+  if (playerVisual.headlightSpot) {
+    playerVisual.headlightSpot.intensity = st.lightsOn ? (timeOfDay === 'night' ? 95 : 28) : 0;
+  }
+
+  // 4. Engine / exhaust / wind / horn audio
+  audio.update(st.rpm, input.throttle, st.speed, st.hornOn, !inLobby);
+
+  // 5. Multiplayer sync & remote player rendering
+  multiplayer.broadcastState(st, selectedVehicleId, selectedColorHex, selectedSecondaryHex);
+  updateCamera(dt, elapsed);
+  multiplayer.update(dt, camera, st.position, !inLobby);
+
+  // 6. Environment update (water shimmer, Lover's Bridge LEDs, sun shadow anchor)
+  env.update(elapsed, camera.position);
+
+  // 7. HUD, Race Timer & Minimap updates
+  if (!inLobby) {
+    const kmh = Math.round(Math.abs(st.speed) * 3.6);
+    hudSpeed.textContent = String(kmh);
+    hudGear.textContent = st.gear === 0 ? 'N' : st.gear === -1 ? 'R' : String(st.gear);
+    const leanDeg = Math.round(Math.abs(THREE.MathUtils.radToDeg(st.lean)));
+    hudLean.textContent = `${leanDeg}°`;
+    hudRpm.textContent = `${Math.round(st.rpm).toLocaleString()} RPM`;
+
+    // Circular RPM arc progress (total arc length 310)
+    const rpmFrac = THREE.MathUtils.clamp((st.rpm - 1200) / 7200, 0, 1);
+    rpmArc.style.strokeDashoffset = String(310 * (1 - rpmFrac));
+    rpmArc.style.stroke = rpmFrac > 0.85 ? '#ef4444' : rpmFrac > 0.62 ? '#facc15' : '#fb923c';
+
+    indLight.classList.toggle('on', st.lightsOn);
+    indLeft.classList.toggle('on', input.steer > 0.2);
+    indRight.classList.toggle('on', input.steer < -0.2);
+    indBrake.classList.toggle('on', st.braking);
+
+    // Location zone HUD
+    const zone = route.getZoneAtS(st.s);
+    hudZone.textContent = zone.name;
+    hudSubzone.textContent = `${zone.roadName} · 海拔 ${Math.round(st.position.y)}m`;
+
+    // Race countdown & finish check
+    if (raceState === 'countdown') {
+      const remMs = raceStartTimestamp - nowMs;
+      const remSec = Math.ceil(remMs / 1000);
+      if (remSec > 0 && remSec !== lastCountdownNum) {
+        lastCountdownNum = remSec;
+        showCenterAnnounce(String(remSec), 950);
+      }
+      if (remMs <= 0) {
+        raceState = 'running';
+        lastCountdownNum = -1;
+        showCenterAnnounce('GO! 衝向漁人碼頭!', 1300);
+      }
+      raceTimerEl.textContent = '00:00.00';
+    } else if (raceState === 'running') {
+      const raceElapsed = nowMs - raceStartTimestamp;
+      raceTimerEl.textContent = formatRaceTime(raceElapsed);
+      const distLeft = Math.max(0, Math.round(RACE_FINISH_S - st.s));
+      raceProgressEl.textContent = `距離漁人碼頭終點：${distLeft.toLocaleString()} m`;
+
+      if (st.s >= RACE_FINISH_S) {
+        raceState = 'idle';
+        document.getElementById('btn-start-race')!.classList.remove('active');
+        showCenterAnnounce(`🏁 抵達情人橋！${formatRaceTime(raceElapsed)}`, 3600);
+        multiplayer.sendRaceFinish(raceElapsed);
+      }
+    }
+
+    // Refresh peer distance list every ~0.8s
+    peerListRefreshAcc += dt;
+    if (peerListRefreshAcc > 0.8) {
+      peerListRefreshAcc = 0;
+      if (multiplayer.peers.size > 0) renderPlayerList();
+    }
+
+    minimap.render(st.position, st.yaw, signals, multiplayer.peers);
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate();

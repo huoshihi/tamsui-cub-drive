@@ -1,0 +1,20 @@
+{
+  "name": "tamsui-cub-drive",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "淡江馳騁 — 淡水 (淡江大學-漁人碼頭) 3D 多人連線 Cub 摩托車＆街頭汽車模擬賽車",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

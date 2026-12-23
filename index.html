@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>淡江馳騁｜淡水 Cub ＆ 街頭連線模擬賽車</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Showroom / Garage Lobby Overlay -->
+  <div id="lobby-overlay" class="overlay-screen">
+    <div class="lobby-header">
+      <div class="brand-badge">
+        <span class="brand-dot"></span>
+        <span>TAMSUI COASTAL SIMULATOR · 淡江大學 ⇄ 漁人碼頭</span>
+      </div>
+      <h1>淡江馳騁 <span class="title-sub">Tamsui Cub &amp; Street Online</span></h1>
+      <p class="subtitle">真實比例淡水街景 · 獵人幼獸 / 經典幼獸 / 街頭汽車 · 多人同房連線共騎</p>
+    </div>
+
+    <div class="lobby-layout">
+      <div class="lobby-panel glass-card">
+        <div class="section-label">1. 選擇座駕 VEHICLE GARAGE</div>
+        <div class="category-tabs">
+          <button class="cat-tab active" data-cat="all">全部車款</button>
+          <button class="cat-tab" data-cat="moto">🏍️ 幼獸摩托車</button>
+          <button class="cat-tab" data-cat="car">🚗 街頭汽車</button>
+        </div>
+        <div id="vehicle-grid" class="vehicle-grid"></div>
+
+        <div class="vehicle-specs-box" id="vehicle-specs">
+          <div class="spec-head">
+            <strong id="spec-name">獵人幼獸 Trail Cub 125</strong>
+            <span id="spec-tag" class="spec-tag">CT-Style Scrambler</span>
+          </div>
+          <p id="spec-desc" class="spec-desc"></p>
+          <div class="spec-bars">
+            <div class="spec-row"><span>極速</span><div class="bar"><div id="bar-speed"></div></div></div>
+            <div class="spec-row"><span>加速</span><div class="bar"><div id="bar-accel"></div></div></div>
+            <div class="spec-row"><span>操控</span><div class="bar"><div id="bar-handling"></div></div></div>
+          </div>
+        </div>
+
+        <div class="section-label" style="margin-top:12px;">2. 車身塗裝 PAINT FINISH</div>
+        <div id="color-swatches" class="color-swatches"></div>
+      </div>
+
+      <div class="lobby-spacer">
+        <div class="showroom-hint">拖曳可 360° 欣賞車身建模 · Drag to inspect vehicle</div>
+      </div>
+
+      <div class="lobby-panel glass-card lobby-right">
+        <div class="section-label">3. 線上房間 MULTIPLAYER ROOM</div>
+        <div class="form-group">
+          <label for="input-nickname">車手暱稱</label>
+          <input id="input-nickname" type="text" maxlength="14" placeholder="淡江騎士" />
+        </div>
+        <div class="form-group">
+          <label for="input-room">房間代碼（同代碼即可相見）</label>
+          <div class="room-input-row">
+            <input id="input-room" type="text" maxlength="16" placeholder="TAMSUI-01" />
+            <button id="btn-copy-link" class="btn-secondary" title="複製房間邀請連結">複製連結</button>
+          </div>
+        </div>
+
+        <div class="section-label" style="margin-top:14px;">4. 淡水天色與出發點</div>
+        <div class="time-tabs" id="time-tabs">
+          <button class="time-btn active" data-time="sunset">🌅 淡水夕陽</button>
+          <button class="time-btn" data-time="day">☀️ 晴朗午後</button>
+          <button class="time-btn" data-time="night">🌃 淡江夜景</button>
+        </div>
+
+        <div class="spawn-tabs" id="spawn-tabs">
+          <button class="spawn-btn active" data-spawn="tamkang">淡江大學 (起點)</button>
+          <button class="spawn-btn" data-spawn="mrt">淡水捷運站</button>
+          <button class="spawn-btn" data-spawn="fort">紅毛城</button>
+          <button class="spawn-btn" data-spawn="wharf">漁人碼頭</button>
+        </div>
+
+        <div class="controls-mini">
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向鍵駕駛</div>
+          <div><kbd>Space</kbd> 煞車 · <kbd>Shift</kbd> 壓車衝刺</div>
+          <div><kbd>C</kbd> 視角（含第一人稱車把）· <kbd>L</kbd> 車燈</div>
+          <div><kbd>H</kbd> 喇叭 · <kbd>G</kbd> 換車 · <kbd>R</kbd> 回車道</div>
+        </div>
+
+        <button id="btn-start-drive" class="btn-primary">
+          <span>發動引擎・進入淡水街頭</span>
+          <span class="arrow">→</span>
+        </button>
+        <div id="lobby-conn-status" class="conn-hint">支援跨裝置線上多人連線＆同機多分頁即時同步</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Left: Location + Race Status + Signal Warning -->
+    <div class="hud-top-left">
+      <div class="location-pill glass-pill">
+        <span class="loc-pin">📍</span>
+        <div>
+          <div id="hud-zone" class="loc-zone">淡江大學・學府路</div>
+          <div id="hud-subzone" class="loc-sub">往 漁人碼頭 方向 · 海拔 42m</div>
+        </div>
+      </div>
+
+      <div class="mode-controls">
+        <button id="btn-start-race" class="hud-chip">🏁 淡大→漁人碼頭計時賽</button>
+        <button id="btn-time-cycle" class="hud-chip">🌅 夕陽</button>
+        <button id="btn-cam-cycle" class="hud-chip">🎥 追尾視角</button>
+        <button id="btn-sound-toggle" class="hud-chip">🔊 音效開</button>
+        <button id="btn-open-garage" class="hud-chip">🔧 車庫 / 換車</button>
+      </div>
+
+      <div id="race-banner" class="race-banner hidden">
+        <div class="race-title" id="race-title">淡大 ➔ 漁人碼頭 計時挑戰</div>
+        <div class="race-timer" id="race-timer">00:00.00</div>
+        <div class="race-progress" id="race-progress">距離終點：3,120 m</div>
+      </div>
+
+      <div id="signal-toast" class="signal-toast hidden"></div>
+    </div>
+
+    <!-- Top Right: Online Room & Players -->
+    <div class="hud-top-right">
+      <div class="room-card glass-pill">
+        <div class="room-card-head">
+          <div class="room-status-wrap">
+            <span id="net-dot" class="net-dot connecting"></span>
+            <span id="hud-room-code" class="room-code-text">TAMSUI-01</span>
+            <span id="hud-player-count" class="player-count-badge">1 人在線</span>
+          </div>
+          <div class="room-actions">
+            <button id="btn-hud-copy" class="icon-btn" title="複製房間連結">🔗</button>
+            <button id="btn-toggle-players" class="icon-btn" title="展開/收合列表">▾</button>
+          </div>
+        </div>
+        <div id="net-transport-label" class="net-transport">連線中...</div>
+
+        <div id="players-drawer" class="players-drawer">
+          <div id="player-list" class="player-list"></div>
+          <div class="warp-row">
+            <span class="warp-label">快速傳送：</span>
+            <button class="warp-btn" data-warp="tamkang">淡大</button>
+            <button class="warp-btn" data-warp="mrt">捷運站</button>
+            <button class="warp-btn" data-warp="fort">紅毛城</button>
+            <button class="warp-btn" data-warp="wharf">情人橋</button>
+          </div>
+          <div class="quick-chat-row">
+            <button class="ping-btn" data-ping="集合囉！">🙋 集合</button>
+            <button class="ping-btn" data-ping="漁人碼頭看夕陽！">🌅 夕陽</button>
+            <button class="ping-btn" data-ping="等我一下！">⏳ 等我</button>
+            <button class="ping-btn" data-ping="衝呀！">🏍️ 衝呀</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="chat-feed" class="chat-feed"></div>
+    </div>
+
+    <!-- Center Countdown / Event Banner -->
+    <div id="center-announce" class="center-announce hidden"></div>
+
+    <!-- Bottom Left: Live Tamsui Minimap -->
+    <div class="hud-bottom-left">
+      <div class="minimap-frame glass-pill">
+        <canvas id="minimap-canvas" width="210" height="210"></canvas>
+        <div class="minimap-legend">
+          <span><i class="dot-self"></i>你</span>
+          <span><i class="dot-peer"></i>同房車友</span>
+          <span><i class="dot-sig"></i>紅綠燈</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Cub Round Meter / Car Cluster -->
+    <div class="hud-bottom-right">
+      <div class="speedo-cluster glass-pill" id="speedo-cluster">
+        <div class="speedo-top-lights">
+          <span id="ind-light" class="ind-lamp" title="大燈 (L)">💡</span>
+          <span id="ind-left" class="ind-lamp">◀</span>
+          <span id="ind-right" class="ind-lamp">▶</span>
+          <span id="ind-brake" class="ind-lamp brake-lamp">BRAKE</span>
+        </div>
+        <div class="speedo-dial">
+          <svg viewBox="0 0 160 160" class="speedo-svg">
+            <circle cx="80" cy="80" r="68" class="dial-track" />
+            <circle cx="80" cy="80" r="68" id="rpm-arc" class="dial-rpm" stroke-dasharray="310 428" stroke-dashoffset="310" />
+          </svg>
+          <div class="speedo-center">
+            <div id="hud-speed" class="speed-num">0</div>
+            <div class="speed-unit">KM/H</div>
+            <div class="gear-row">
+              <span class="gear-badge" id="hud-gear">N</span>
+              <span class="lean-badge" id="hud-lean">0°</span>
+            </div>
+          </div>
+        </div>
+        <div class="speedo-foot">
+          <span id="hud-vehicle-name">Trail Cub 125</span>
+          <span id="hud-rpm">1,400 RPM</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls (auto-shown on coarse pointer) -->
+    <div id="touch-controls" class="touch-controls">
+      <div class="touch-left">
+        <button class="touch-btn" id="touch-left">◀</button>
+        <button class="touch-btn" id="touch-right">▶</button>
+      </div>
+      <div class="touch-right">
+        <button class="touch-btn touch-horn" id="touch-horn">📯</button>
+        <button class="touch-btn touch-brake" id="touch-brake">煞車</button>
+        <button class="touch-btn touch-gas" id="touch-gas">油門</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D Projected Floating Nameplates Layer -->
+  <div id="nameplates-layer" class="nameplates-layer"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
