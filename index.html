@@ -16,19 +16,21 @@
     <div class="lobby-header">
       <div class="brand-badge">
         <span class="brand-dot"></span>
-        <span>TAMSUI-BALI GRAND LOOP · 淡江大學 ⇄ 真理大學 ⇄ 淡江大橋 ⇄ 八里 ⇄ 關渡大橋</span>
+        <span>GREATER TAMSUI BAY · 13.8KM 陸海空全開放 · 雙大橋・沙崙・觀音山・淡江＆真理大學</span>
       </div>
-      <h1>淡江馳騁 <span class="title-sub">Tamsui Cub &amp; Street Online</span></h1>
-      <p class="subtitle">8公里山海環河彎道 · 淡江＆關渡雙大橋實景可開 · 淡江＆真理大學山坡 · 10款車＆86輛車流 · 線上撞飛連線</p>
+      <h1>淡江馳騁 <span class="title-sub">Tamsui Land · Sea · Air Online</span></h1>
+      <p class="subtitle">14款車／快艇／渡輪／直升機 · 110輛車流 · 玩家耐久值與爆炸系統 · 多人同房連線＆撞飛對決</p>
     </div>
 
     <div class="lobby-layout">
       <div class="lobby-panel glass-card">
         <div class="section-label">1. 選擇座駕 VEHICLE GARAGE</div>
-        <div class="category-tabs">
-          <button class="cat-tab active" data-cat="all">全部 (10)</button>
-          <button class="cat-tab" data-cat="moto">🏍️ 機車 (6)</button>
-          <button class="cat-tab" data-cat="car">🚗 汽車 (4)</button>
+        <div class="category-tabs five-tabs">
+          <button class="cat-tab active" data-cat="all">全部 14</button>
+          <button class="cat-tab" data-cat="moto">🏍️ 機車</button>
+          <button class="cat-tab" data-cat="car">🚗 汽車</button>
+          <button class="cat-tab" data-cat="boat">🚤 船艇</button>
+          <button class="cat-tab" data-cat="heli">🚁 直升機</button>
         </div>
         <div id="vehicle-grid" class="vehicle-grid"></div>
 
@@ -75,21 +77,23 @@
         </div>
 
         <div class="spawn-tabs" id="spawn-tabs">
-          <button class="spawn-btn active" data-spawn="tamkang">⛰️ 淡江大學 (山頂)</button>
+          <button class="spawn-btn active" data-spawn="tamkang">⛰️ 淡江大學</button>
           <button class="spawn-btn" data-spawn="oldstreet">🏮 淡水老街</button>
           <button class="spawn-btn" data-spawn="aletheia">⛪ 真理大學</button>
+          <button class="spawn-btn" data-spawn="shalun">🏖️ 沙崙海灘</button>
           <button class="spawn-btn" data-spawn="wharf">🌅 漁人碼頭</button>
           <button class="spawn-btn" data-spawn="danjiang">🌉 淡江大橋</button>
           <button class="spawn-btn" data-spawn="bali">🌴 八里左岸</button>
+          <button class="spawn-btn" data-spawn="guanyin">🏔️ 觀音山頂</button>
           <button class="spawn-btn" data-spawn="guandu">🌉 關渡大橋</button>
-          <button class="spawn-btn" data-spawn="mangrove">🌿 紅樹林/捷運</button>
+          <button class="spawn-btn" data-spawn="mangrove">🌿 關渡/紅樹林</button>
         </div>
 
         <div class="controls-mini">
-          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 駕駛 · <kbd>Shift</kbd> 渦輪衝刺</div>
-          <div><kbd>Space</kbd> 煞車 · <strong>高速撞擊同房玩家可把對方撞飛上天！</strong></div>
-          <div><kbd>C</kbd> 視角（含第一人稱車把）· <kbd>L</kbd> 車燈</div>
-          <div><kbd>H</kbd> 喇叭 · <kbd>G</kbd> 換車 · <kbd>R</kbd> 回車道</div>
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動 · <kbd>Shift</kbd> 渦輪衝刺</div>
+          <div><kbd>Space</kbd> 煞車／<strong>直升機爬升</strong> · <kbd>Q</kbd>/<kbd>Ctrl</kbd> <strong>直升機下降</strong></div>
+          <div><kbd>C</kbd> 視角 · <kbd>L</kbd> 燈／探照燈 · <kbd>H</kbd> 喇叭 · <kbd>G</kbd> 換載具</div>
+          <div>💥 <strong>耐久值歸零會當場爆炸！高速撞擊同房玩家可撞飛＆扣血！</strong></div>
         </div>
 
         <button id="btn-start-drive" class="btn-primary">
@@ -114,11 +118,11 @@
       </div>
 
       <div class="mode-controls">
-        <button id="btn-start-race" class="hud-chip">🏁 雙橋環河8KM計時賽</button>
+        <button id="btn-start-race" class="hud-chip">🏁 14KM 雙橋環河大賽</button>
         <button id="btn-time-cycle" class="hud-chip">🌅 夕陽</button>
         <button id="btn-cam-cycle" class="hud-chip">🎥 追尾視角</button>
         <button id="btn-sound-toggle" class="hud-chip">🔊 音效開</button>
-        <button id="btn-open-garage" class="hud-chip">🔧 車庫 / 換車</button>
+        <button id="btn-open-garage" class="hud-chip">🔧 換車 / 船 / 直升機</button>
       </div>
 
       <div id="race-banner" class="race-banner hidden">
@@ -150,13 +154,15 @@
           <div id="player-list" class="player-list"></div>
           <div class="warp-row">
             <span class="warp-label">快速傳送：</span>
-            <button class="warp-btn" data-warp="tamkang">淡大山頂</button>
+            <button class="warp-btn" data-warp="tamkang">淡大</button>
             <button class="warp-btn" data-warp="oldstreet">老街</button>
-            <button class="warp-btn" data-warp="aletheia">真理大學</button>
+            <button class="warp-btn" data-warp="aletheia">真理</button>
+            <button class="warp-btn" data-warp="shalun">沙崙</button>
             <button class="warp-btn" data-warp="wharf">情人橋</button>
-            <button class="warp-btn" data-warp="danjiang">淡江大橋</button>
-            <button class="warp-btn" data-warp="bali">八里左岸</button>
-            <button class="warp-btn" data-warp="guandu">關渡大橋</button>
+            <button class="warp-btn" data-warp="danjiang">淡江橋</button>
+            <button class="warp-btn" data-warp="bali">八里</button>
+            <button class="warp-btn" data-warp="guanyin">觀音山</button>
+            <button class="warp-btn" data-warp="guandu">關渡橋</button>
             <button class="warp-btn" data-warp="mangrove">紅樹林</button>
           </div>
           <div class="quick-chat-row">
@@ -186,8 +192,20 @@
       </div>
     </div>
 
-    <!-- Bottom Right: Cub Round Meter / Car Cluster -->
+    <!-- Bottom Right: Durability HP Bar + Mode Hint + Speedometer Cluster -->
     <div class="hud-bottom-right">
+      <div id="vehicle-mode-hint" class="mode-hint-pill glass-pill hidden"></div>
+
+      <div class="hp-panel glass-pill" id="hp-panel">
+        <div class="hp-header">
+          <span>🛡️ 車體耐久</span>
+          <span id="hud-hp-text" class="hp-val">100 / 100</span>
+        </div>
+        <div class="hp-bar-track">
+          <div id="hud-hp-fill" class="hp-bar-fill" style="width:100%"></div>
+        </div>
+      </div>
+
       <div class="speedo-cluster glass-pill" id="speedo-cluster">
         <div class="speedo-top-lights">
           <span id="ind-light" class="ind-lamp" title="大燈 (L)">💡</span>

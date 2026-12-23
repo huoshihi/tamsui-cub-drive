@@ -929,17 +929,113 @@ export function buildTamsuiScenery(
     placeOnRoute(baliDeck, sBali, -(SIDEWALK_OUTER + 12), -0.1, 0);
   }
 
+  // F. NEW LANDMARK: 沙崙金沙海灘 & 淡海新市鎮海景大樓 (Shalun Beach & Danhai New Town!)
+  {
+    const shalun = new THREE.Group();
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9b87a, roughness: 0.94 });
+    const beach = new THREE.Mesh(new THREE.BoxGeometry(42, 1.2, 240), sandMat);
+    beach.position.set(28, -0.4, 0);
+    shalun.add(beach);
+
+    // Colorful beach umbrellas along Shalun sand beach
+    const umbColors = [0xef4444, 0x0ea5e9, 0xf59e0b, 0x10b981];
+    for (let i = 0; i < 8; i++) {
+      const z = -95 + i * 28;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.2, 6), whiteConcreteMat);
+      pole.position.set(20 + (i % 2) * 8, 1.6, z);
+      shalun.add(pole);
+      const top = new THREE.Mesh(
+        new THREE.ConeGeometry(2.6, 1.1, 8),
+        new THREE.MeshStandardMaterial({ color: umbColors[i % umbColors.length], roughness: 0.6 })
+      );
+      top.position.set(20 + (i % 2) * 8, 3.2, z);
+      shalun.add(top);
+    }
+    placeOnRoute(shalun, route.spawnS.shalun, -(SIDEWALK_OUTER + 1), 0, 0);
+
+    // Modern Danhai New Town Coastal High-Rises on the right side!
+    const newTown = new THREE.Group();
+    for (let t = 0; t < 4; t++) {
+      const h = 28 + (t % 3) * 11;
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(16, h, 20), facadeMats[(t + 2) % facadeMats.length]);
+      tower.position.set(24 + (t % 2) * 8, h * 0.5, -75 + t * 48);
+      tower.castShadow = true;
+      newTown.add(tower);
+    }
+    placeOnRoute(newTown, route.spawnS.shalun, SIDEWALK_OUTER + 4, 0, Math.PI);
+  }
+
+  // G. NEW LANDMARK: 觀音山硬漢嶺 92m 山頂觀景台 (Guanyin Mountain Summit Pavilion!)
+  {
+    const summit = new THREE.Group();
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 3.2, 16), creamStoneMat);
+    deck.position.set(14, 0.6, 0);
+    summit.add(deck);
+
+    // Traditional Taiwanese hilltop pavilion (六角涼亭 — pillars anchored deep into deck!)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.32, 6.4, 8),
+        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 })
+      );
+      pillar.position.set(14 + Math.cos(a) * 5.2, 4.6, Math.sin(a) * 5.2);
+      summit.add(pillar);
+    }
+    const pavRoof = new THREE.Mesh(new THREE.ConeGeometry(8.5, 3.6, 6), minnanTileMat);
+    pavRoof.position.set(14, 9.4, 0);
+    pavRoof.castShadow = true;
+    summit.add(pavRoof);
+
+    const gyTex = createGantrySignTexture('觀音山・硬漢嶺觀景台', 'GUANYIN MOUNTAIN SUMMIT · ELEV 92M', '俯瞰淡江＆關渡雙大橋・360° 淡水河全景', '#14532d');
+    const gySign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 2.8, 10.6),
+      new THREE.MeshStandardMaterial({ map: gyTex, roughness: 0.45 })
+    );
+    gySign.position.set(8.2, 2.2, 24);
+    summit.add(gySign);
+
+    placeOnRoute(summit, route.spawnS.guanyin, SIDEWALK_OUTER + 2, 0, Math.PI);
+  }
+
+  // H. NEW LANDMARK: 關渡宮傳統紅金廟宇飛簷與牌樓 (Guandu Temple Waterfront!)
+  {
+    const temple = new THREE.Group();
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.35, metalness: 0.6 });
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(16, 9, 28), redBrickMat);
+    hall.position.set(20, 4.5, 0);
+    hall.castShadow = true;
+    temple.add(hall);
+    const roof1 = new THREE.Mesh(new THREE.ConeGeometry(18, 4.2, 4), goldMat);
+    roof1.position.set(20, 11.0, 0);
+    roof1.rotation.y = Math.PI / 4;
+    roof1.scale.set(0.75, 1, 1.38);
+    temple.add(roof1);
+
+    // Traditional Taiwanese red temple Paifang (牌樓) beside the road
+    for (const pz of [-6.5, 6.5]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.54, 8.5, 10), guanduRedMat);
+      col.position.set(9.5, 4.25, pz);
+      temple.add(col);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, 16), goldMat);
+    beam.position.set(9.5, 8.8, 0);
+    temple.add(beam);
+
+    placeOnRoute(temple, route.wrapS(route.guanduBridge.endS + 185), SIDEWALK_OUTER + 2, 0, Math.PI);
+  }
+
   // =========================================================================
   // 7. TAMSUI RIVER FERRIES, GUANYIN MOUNTAIN PEAKS & MANGROVE WETLANDS!
   // =========================================================================
   {
-    // Towering 觀音山 (Guanyin Mountain) majestic backdrop rising directly behind Bali West Bank (+X > 1100)!
+    // Towering 觀音山 (Guanyin Mountain) majestic backdrop rising directly behind Bali West Bank!
     const mtnMat = new THREE.MeshStandardMaterial({ color: 0x2c4b3f, roughness: 0.96, flatShading: true });
     const peaks = [
-      { x: 1420, z: 720, r: 540, h: 250 },
-      { x: 1520, z: 1380, r: 680, h: 390 },  // 硬漢嶺 main peak!
-      { x: 1480, z: 2050, r: 580, h: 280 },
-      { x: 1440, z: 2680, r: 460, h: 175 },
+      { x: 1920, z: 650, r: 580, h: 270 },
+      { x: 2060, z: 1680, r: 740, h: 430 },  // 硬漢嶺 main peak!
+      { x: 1980, z: 2580, r: 620, h: 310 },
+      { x: 1850, z: 3450, r: 500, h: 195 },
     ];
     for (const pk of peaks) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(pk.r, pk.h, 9), mtnMat);
@@ -948,8 +1044,8 @@ export function buildTamsuiScenery(
       scene.add(cone);
     }
 
-    // Ferries & yachts cruising back and forth across the Tamsui River channel (X = 120..620)!
-    const boatZList = [420, 960, 1480, 1980, 2480, 2760, 2940];
+    // Ferries & yachts cruising back and forth across the wide ~900m Tamsui River channel!
+    const boatZList = [-200, 350, 960, 1580, 2240, 2940, 3580, 3820];
     boatZList.forEach((bz, idx) => {
       const boat = new THREE.Group();
       const hull = new THREE.Mesh(
@@ -965,7 +1061,7 @@ export function buildTamsuiScenery(
       light.position.set(0, 2.8, -0.5);
       boat.add(light);
 
-      const startX = 180 + (idx % 3) * 160;
+      const startX = 200 + (idx % 3) * 230;
       boat.position.set(startX, 0.1, bz);
       boat.rotation.y = Math.PI / 2;
       scene.add(boat);
@@ -973,9 +1069,9 @@ export function buildTamsuiScenery(
         mesh: boat,
         baseY: 0.1,
         phase: idx * 1.3,
-        speedX: idx % 2 === 0 ? 5.5 : -4.8,
-        minX: 110,
-        maxX: 640,
+        speedX: idx % 2 === 0 ? 6.2 : -5.4,
+        minX: 115,
+        maxX: 880,
       });
     });
 
@@ -998,12 +1094,13 @@ export function buildTamsuiScenery(
   // 8. TAIWANESE OVERHEAD ROAD GANTRY SIGNS (All Key Landmarks & Both Bridges!)
   // =========================================================================
   const gantries = [
-    { s: 110, l1: '學府路 ➔ 淡江大學（陡坡上山）', en: 'Xuefu Rd Steep Climb · Tamkang Univ', l2: '連續彎道爬坡 海拔 64m ↗', bg: '#0f6a43' },
+    { s: 110, l1: '學府路 ➔ 淡江大學（陡坡上山）', en: 'Xuefu Rd Steep Climb · Tamkang Univ', l2: '連續彎道爬坡 海拔 65m ↗', bg: '#0f6a43' },
     { s: sOld - 65, l1: '淡水老街 · 中正路', en: 'Tamsui Old Street · Zhongzheng Rd', l2: '往前：紅毛城 / 真理大學 ↑', bg: '#0f6a43' },
     { s: sAle - 180, l1: '真理街 ➔ 真理大學・紅毛城', en: 'Aletheia Univ · Oxford College & Chapel', l2: '山坡古蹟彎道 ↗', bg: '#1e40af' },
-    { s: route.danjiangBridge.startS - 45, l1: '淡江大橋 ➔ 八里左岸', en: 'Danjiang Bridge · Single-Pylon Cable-Stayed', l2: '跨海主橋 限速解放 · 盡情馳騁 ↑', bg: '#0f6a43' },
-    { s: sBali + 160, l1: '龍米路 ➔ 關渡大橋', en: 'Longmi Rd · Guanyin Mtn S-Curves', l2: '連續山海彎道 · 往關渡大橋 ↑', bg: '#0f6a43' },
-    { s: route.guanduBridge.startS - 45, l1: '關渡大橋 ➔ 淡水竹圍', en: 'Guandu Bridge · Triple Red Steel Arch', l2: '經典紅色三連拱鋼橋 ↑', bg: '#991b1b' },
+    { s: route.spawnS.shalun - 130, l1: '沙崙海灘 ➔ 淡海新市鎮', en: 'Shalun Golden Beach · Danhai New Town', l2: '海景彎道 ➔ 漁人碼頭 ↑', bg: '#0369a1' },
+    { s: route.danjiangBridge.startS - 45, l1: '淡江大橋 ➔ 八里左岸', en: 'Danjiang Bridge · Single-Pylon Cable-Stayed', l2: '跨海主橋 38m 高空 · 盡情馳騁 ↑', bg: '#0f6a43' },
+    { s: route.spawnS.guanyin - 260, l1: '觀音山硬漢嶺 ➔ 92M 盤山道', en: 'Guanyin Mtn Hairpin Touge · Elev 92m', l2: '連續髮夾彎爬坡 俯瞰雙大橋 ↗', bg: '#14532d' },
+    { s: route.guanduBridge.startS - 45, l1: '關渡大橋 ➔ 關渡宮・竹圍', en: 'Guandu Bridge · Triple Red Steel Arch', l2: '經典紅色三連拱鋼橋 ↑', bg: '#991b1b' },
   ];
 
   for (const g of gantries) {

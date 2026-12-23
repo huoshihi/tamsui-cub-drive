@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type VehicleCategory = 'moto' | 'car';
+export type VehicleCategory = 'moto' | 'car' | 'boat' | 'heli';
 
 export type VehicleId =
   | 'trail-cub-125'
@@ -12,7 +12,11 @@ export type VehicleId =
   | 'street-coupe-gt'
   | 'urban-suv-x'
   | 'hyper-apex-v10'
-  | 'tamsui-truck-turbo';
+  | 'tamsui-truck-turbo'
+  | 'tamsui-speedboat-gt'
+  | 'tamsui-ferry-turbo'
+  | 'rescue-heli-h1'
+  | 'stealth-heli-x2';
 
 export type TimeOfDay = 'sunset' | 'day' | 'night';
 
@@ -22,9 +26,11 @@ export type SpawnLandmarkId =
   | 'tamkang'
   | 'oldstreet'
   | 'aletheia'
+  | 'shalun'
   | 'wharf'
   | 'danjiang'
   | 'bali'
+  | 'guanyin'
   | 'guandu'
   | 'mangrove';
 
@@ -43,29 +49,32 @@ export interface VehicleSpec {
   description: string;
   icon: string;
   maxSpeedKmh: number;
-  accel: number;         // m/s^2 base
-  brake: number;         // m/s^2
-  turnRate: number;      // rad/s base
-  maxLeanDeg: number;    // motorcycle lean or car body roll
-  mass: number;          // relative collision mass (kg-scale, heavier launches lighter farther!)
+  accel: number;
+  brake: number;
+  turnRate: number;
+  maxLeanDeg: number;
+  mass: number;
+  maxHp: number;         // Base durability HP!
   width: number;
   length: number;
   gears: number;
-  statSpeed: number;     // 0-100 UI bar
+  statSpeed: number;
   statAccel: number;
   statHandling: number;
-  engineType: 'cub-single' | 'superbike-i4' | 'inline-4' | 'suv-v4' | 'v10-exotic';
+  engineType: 'cub-single' | 'superbike-i4' | 'inline-4' | 'suv-v4' | 'v10-exotic' | 'boat-jet' | 'heli-rotor';
   swatches: PaintSwatch[];
   defaultColor: string;
 }
 
 export interface VehicleVisual {
   root: THREE.Group;
-  bodyGroup: THREE.Group;        // leans / pitches / tumbles
-  steeringGroup?: THREE.Group;   // motorcycle front fork + handlebars + front wheel
+  bodyGroup: THREE.Group;
+  steeringGroup?: THREE.Group;
   frontWheelSteerL?: THREE.Group;
   frontWheelSteerR?: THREE.Group;
   spinWheels: THREE.Object3D[];
+  mainRotor?: THREE.Object3D;
+  tailRotor?: THREE.Object3D;
   brakeLights: THREE.MeshStandardMaterial[];
   headlightMats: THREE.MeshStandardMaterial[];
   headlightSpot?: THREE.SpotLight;
@@ -83,23 +92,31 @@ export interface InputState {
   handbrake: boolean;
   boost: boolean;
   horn: boolean;
+  ascend: number;    // 0..1 helicopter climb (Space / E)
+  descend: number;   // 0..1 helicopter descend (Q / Ctrl)
 }
 
 export interface VehiclePhysicsState {
   position: THREE.Vector3;
-  yaw: number;          // radians, 0 = +Z
-  pitch: number;        // road slope + dive/squat or airborne tumble X
-  lean: number;         // roll radians or airborne tumble Z
-  speed: number;        // m/s (signed, negative = reverse)
-  steerAngle: number;   // radians
-  wheelSpin: number;    // radians cumulative
+  yaw: number;
+  pitch: number;
+  lean: number;
+  speed: number;
+  velY: number;
+  steerAngle: number;
+  wheelSpin: number;
+  rotorAngle: number;
   rpm: number;
-  gear: number;         // 0=N, -1=R, 1..N
+  gear: number;
   braking: boolean;
   lightsOn: boolean;
   hornOn: boolean;
   airborne: boolean;
-  s: number;            // closest route arc-length distance (m)
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  respawnTimer: number;
+  s: number;
   lateralOffset: number;
 }
 
@@ -121,17 +138,18 @@ export interface RemotePlayerPacket {
   lgt: number;
   hrn: number;
   air?: number;
+  hp?: number;
+  dead?: number;
   t: number;
 }
 
 export interface RoomChatPacket {
-  type: 'chat' | 'race-start' | 'race-finish' | 'hit';
+  type: 'chat' | 'race-start' | 'race-finish' | 'hit' | 'explode';
   id: string;
   name: string;
   text?: string;
   raceTimeMs?: number;
   startAt?: number;
-  // Player-to-player crash launch impulse fields
   targetId?: string;
   targetName?: string;
   vx?: number;
@@ -141,6 +159,10 @@ export interface RoomChatPacket {
   sy?: number;
   sz?: number;
   power?: number;
+  dmg?: number;
+  x?: number;
+  y?: number;
+  z?: number;
   t: number;
 }
 

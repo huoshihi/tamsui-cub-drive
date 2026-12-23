@@ -121,6 +121,10 @@ const hudGear = document.getElementById('hud-gear')!;
 const hudLean = document.getElementById('hud-lean')!;
 const hudRpm = document.getElementById('hud-rpm')!;
 const hudVehicleName = document.getElementById('hud-vehicle-name')!;
+const hpPanelEl = document.getElementById('hp-panel')!;
+const hudHpText = document.getElementById('hud-hp-text')!;
+const hudHpFill = document.getElementById('hud-hp-fill')!;
+const vehicleModeHintEl = document.getElementById('vehicle-mode-hint')!;
 const rpmArc = document.getElementById('rpm-arc')!;
 const indLight = document.getElementById('ind-light')!;
 const indLeft = document.getElementById('ind-left')!;
@@ -201,10 +205,33 @@ function copyInviteLink(): void {
 // =========================================================================
 // VEHICLE SELECTION & SWAPPING
 // =========================================================================
+function updateVehicleModeHint(): void {
+  const sp = getVehicleSpec(selectedVehicleId);
+  if (sp.category === 'heli') {
+    vehicleModeHintEl.textContent = '🚁 Space 爬升 · Q / Ctrl 下降 · WASD 飛行 · Shift 渦輪';
+    vehicleModeHintEl.classList.remove('hidden');
+  } else if (sp.category === 'boat') {
+    vehicleModeHintEl.textContent = '🚤 淡水河＆外海自由航行 · Shift 噴射 · H 鳴笛';
+    vehicleModeHintEl.classList.remove('hidden');
+  } else {
+    vehicleModeHintEl.classList.add('hidden');
+  }
+}
+
+function triggerLocalExplosion(reasonText: string): void {
+  const pos = physics.state.position;
+  crashEffects.spawnExplosion(pos);
+  audio.playExplosion();
+  multiplayer.sendExplosion(pos);
+  camShake = 2.2;
+  showCenterAnnounce('💥 耐久歸零！車輛爆炸！', 2800);
+  appendChatMessage('🔥 爆炸現場', `${multiplayer.nickname} ${reasonText}`);
+  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+}
+
 function rebuildPlayerVehicle(): void {
   scene.remove(playerVisual.root);
   playerVisual = buildPlayableVehicle(selectedVehicleId, selectedColorHex, selectedSecondaryHex);
-  // Hide rider in garage showroom so every Cub mechanical detail (exhaust, cargo rack, engine fins, saddle) shines unobstructed!
   if (playerVisual.riderGroup) {
     playerVisual.riderGroup.visible = !inLobby && cameraMode !== 'cockpit';
   }
@@ -214,6 +241,7 @@ function rebuildPlayerVehicle(): void {
   audio.setEngineType(spec.engineType);
   hudVehicleName.textContent = spec.name.split(' ')[0];
   updateVehicleSpecUI();
+  updateVehicleModeHint();
   applyLightingToVehicles();
 }
 
@@ -258,7 +286,7 @@ function renderVehicleCards(): void {
           <div class="vc-sub">${v.subtitle}</div>
         </div>
       </div>
-      <span class="vc-badge ${v.category === 'moto' ? 'cub' : ''}">${v.category === 'moto' ? 'MOTO' : 'CAR'}</span>
+      <span class="vc-badge ${v.category === 'moto' ? 'cub' : ''}">${v.category.toUpperCase()}</span>
     `;
     card.onclick = () => {
       selectedVehicleId = v.id;
@@ -272,22 +300,35 @@ function renderVehicleCards(): void {
 }
 
 function teleportToLandmark(landmark: SpawnLandmarkId): void {
-  // Deterministic staggered formation offset per clientId so multiple players warping together park neatly beside each other!
   let hash = 0;
   for (let i = 0; i < multiplayer.clientId.length; i++) {
     hash = (hash * 31 + multiplayer.clientId.charCodeAt(i)) | 0;
   }
   const slot = Math.abs(hash) % 6;
-  const sOffset = (slot - 2.5) * 3.4;
-  const latJitter = (slot % 2 === 0 ? -0.65 : 0.65);
+  const sOffset = (slot - 2.5) * 3.8;
+  const latJitter = slot % 2 === 0 ? -0.65 : 0.65;
 
+  const spec = getVehicleSpec(selectedVehicleId);
   const s = route.wrapS(route.spawnS[landmark] + sOffset);
   const smp = route.sampleAtS(s);
-  const spec = getVehicleSpec(selectedVehicleId);
-  const lane = (spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND) + latJitter;
-  const pos = smp.position.clone().addScaledVector(smp.right, lane);
-  const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
-  physics.teleport(pos, yaw, s, lane);
+
+  if (spec.category === 'boat') {
+    // Spawn boats cleanly on open navigable Tamsui River water beside the landmark!
+    const waterSpawn = route.getWaterSpawnForLandmark(landmark);
+    waterSpawn.pos.x += (slot - 2.5) * 6.5;
+    physics.teleport(waterSpawn.pos, waterSpawn.yaw, s, 0);
+  } else if (spec.category === 'heli') {
+    // Spawn helicopters cleanly on road/air (in lobby parked nicely on road; when driving hover 28m overlooking landmark!)
+    const pos = smp.position.clone().addScaledVector(smp.right, latJitter);
+    if (!inLobby) pos.y += 28;
+    const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
+    physics.teleport(pos, yaw, s, latJitter);
+  } else {
+    const lane = (spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND) + latJitter;
+    const pos = smp.position.clone().addScaledVector(smp.right, lane);
+    const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
+    physics.teleport(pos, yaw, s, lane);
+  }
   snapChaseCamera();
 }
 
@@ -397,31 +438,45 @@ multiplayer.onRaceStart = (startAt, initiator) => {
 };
 multiplayer.onPlayerHit = (pkt) => {
   if (pkt.targetId === multiplayer.clientId && !inLobby) {
-    // WE GOT RAMMED BY ANOTHER ONLINE PLAYER -> FLY INTO THE SKY!!
     const power = pkt.power ?? 1.2;
-    physics.applyLaunchImpulse(
-      pkt.vx ?? 16,
-      pkt.vy ?? 16,
-      pkt.vz ?? 16,
-      pkt.sx ?? 7,
-      pkt.sy ?? 5,
-      pkt.sz ?? 8
-    );
-    crashEffects.spawnImpact(physics.state.position, power);
-    audio.playCrashImpact(power, true);
-    camShake = Math.min(1.6, 0.75 + power * 0.45);
-    showCenterAnnounce(`💥 被 ${pkt.name} 撞飛啦！！`, 1900);
-    appendChatMessage('💥 碰撞飛天', `你被 ${pkt.name} 狠狠撞飛上天！`);
-    // Broadcast airborne lift-off immediately so attacker & spectators see it with zero delay!
-    multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+    const dmg = pkt.dmg ?? Math.round(22 + power * 18);
+    const dmgRes = physics.applyDamage(dmg);
+
+    if (dmgRes.justExploded) {
+      triggerLocalExplosion(`被 ${pkt.name} 撞爆成火球！！`);
+    } else {
+      physics.applyLaunchImpulse(
+        pkt.vx ?? 16,
+        pkt.vy ?? 16,
+        pkt.vz ?? 16,
+        pkt.sx ?? 7,
+        pkt.sy ?? 5,
+        pkt.sz ?? 8
+      );
+      crashEffects.spawnImpact(physics.state.position, power);
+      audio.playCrashImpact(power, true);
+      camShake = Math.min(1.6, 0.75 + power * 0.45);
+      showCenterAnnounce(`💥 被 ${pkt.name} 撞飛 (-${dmg} HP)！`, 1900);
+      appendChatMessage('💥 碰撞飛天', `你被 ${pkt.name} 狠狠撞飛 (-${dmg} 耐久)！`);
+      multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+    }
   } else if (pkt.targetId) {
-    // Third-party witness in the same room
     const targetPeer = multiplayer.peers.get(pkt.targetId);
     if (targetPeer) {
       crashEffects.spawnImpact(targetPeer.pos, pkt.power ?? 1.0);
     }
-    appendChatMessage('💥 空中飛人', `${pkt.name} 把 ${pkt.targetName || '車友'} 撞飛上淡水天空！`);
+    appendChatMessage('💥 空中飛人', `${pkt.name} 把 ${pkt.targetName || '車友'} 撞飛上天！`);
   }
+};
+multiplayer.onPlayerExplode = (pkt) => {
+  if (pkt.x !== undefined && pkt.y !== undefined && pkt.z !== undefined) {
+    const ePos = new THREE.Vector3(pkt.x, pkt.y, pkt.z);
+    crashEffects.spawnExplosion(ePos);
+    if (ePos.distanceTo(physics.state.position) < 420) {
+      audio.playExplosion();
+    }
+  }
+  appendChatMessage('🔥 耐久歸零爆炸', `${pkt.name} 載具耐久耗盡，當場炸成火球！！`);
 };
 
 // =========================================================================
@@ -467,11 +522,20 @@ window.addEventListener('keydown', (e) => {
     showToast(physics.state.lightsOn ? '💡 大燈已開啟' : '💡 大燈已關閉', 'info');
   }
   if (code === 'KeyR') {
+    const spec = getVehicleSpec(selectedVehicleId);
     const smp = route.sampleAtS(physics.state.s);
-    const lane = getVehicleSpec(selectedVehicleId).category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
-    const pos = smp.position.clone().addScaledVector(smp.right, lane);
-    physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
-    showToast('🔄 已重置回車道', 'info');
+    if (spec.category === 'boat') {
+      const ws = route.getWaterSpawnForLandmark(selectedSpawn);
+      physics.teleport(ws.pos, ws.yaw, physics.state.s, 0);
+    } else if (spec.category === 'heli') {
+      const pos = smp.position.clone().add(new THREE.Vector3(0, 25, 0));
+      physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, 0);
+    } else {
+      const lane = spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
+      const pos = smp.position.clone().addScaledVector(smp.right, lane);
+      physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
+    }
+    showToast('🔄 已重置回安全位置', 'info');
   }
   if (code === 'KeyG') openGarage();
 });
@@ -517,13 +581,15 @@ bindTouchBtn('touch-brake', 'brake');
 bindTouchBtn('touch-horn', 'horn');
 
 function readInput(): InputState {
-  if (inLobby || raceState === 'countdown') {
-    return { throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false, horn: false };
+  if (inLobby || raceState === 'countdown' || physics.state.destroyed) {
+    return { throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false, horn: false, ascend: 0, descend: 0 };
   }
   const throttle = keys.has('KeyW') || keys.has('ArrowUp') || touchInput.gas ? 1 : 0;
   const brake = keys.has('KeyS') || keys.has('ArrowDown') || touchInput.brake ? 1 : 0;
   const left = keys.has('KeyA') || keys.has('ArrowLeft') || touchInput.left ? 1 : 0;
   const right = keys.has('KeyD') || keys.has('ArrowRight') || touchInput.right ? 1 : 0;
+  const ascend = keys.has('Space') || keys.has('KeyE') ? 1 : 0;
+  const descend = keys.has('KeyQ') || keys.has('ControlLeft') || keys.has('ControlRight') ? 1 : 0;
   return {
     throttle,
     brake,
@@ -531,6 +597,8 @@ function readInput(): InputState {
     handbrake: keys.has('Space'),
     boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
     horn: keys.has('KeyH') || touchInput.horn,
+    ascend,
+    descend,
   };
 }
 
@@ -679,12 +747,11 @@ function updateCamera(dt: number, elapsed: number): void {
   const isMoto = spec.category === 'moto';
 
   if (inLobby) {
-    // Gorgeous 360° interactive Showroom Orbit right on the Tamsui scenic spot!
     if (!isDraggingCanvas) {
       orbitYaw += dt * 0.24;
     }
-    const radius = isMoto ? 3.25 : 5.4;
-    const target = st.position.clone().add(new THREE.Vector3(0, isMoto ? 0.85 : 1.0, 0));
+    const radius = isMoto ? 3.25 : spec.category === 'heli' ? 12.2 : spec.category === 'boat' ? 9.8 : 5.4;
+    const target = st.position.clone().add(new THREE.Vector3(0, isMoto ? 0.85 : spec.category === 'heli' ? 1.8 : 1.15, 0));
     camera.position.set(
       target.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
       target.y + Math.sin(orbitPitch) * radius + 0.35,
@@ -746,11 +813,13 @@ function updateCamera(dt: number, elapsed: number): void {
     return;
   }
 
-  // Smooth Chase / Low-Slung Cinematic Camera
+  // Smooth Chase / Low-Slung Cinematic Camera (scaled smoothly for Moto, Car, Boat & Helicopter!)
   const isCine = cameraMode === 'cinematic';
-  const dist = isMoto ? (isCine ? 3.45 : 4.6) : isCine ? 5.6 : 6.8;
-  const height = isMoto ? (isCine ? 1.55 : 2.25) : isCine ? 1.9 : 2.65;
-  const sideOffset = isCine ? 0.85 : 0;
+  const isBoat = spec.category === 'boat';
+  const isHeli = spec.category === 'heli';
+  const dist = isHeli ? (isCine ? 12.5 : 15.5) : isBoat ? (isCine ? 9.5 : 12.5) : isMoto ? (isCine ? 3.45 : 4.6) : isCine ? 5.6 : 6.8;
+  const height = isHeli ? (isCine ? 4.2 : 5.8) : isBoat ? (isCine ? 3.4 : 4.6) : isMoto ? (isCine ? 1.55 : 2.25) : isCine ? 1.9 : 2.65;
+  const sideOffset = isCine ? (isHeli || isBoat ? 2.2 : 0.85) : 0;
 
   const desiredPos = st.position
     .clone()
@@ -809,7 +878,8 @@ function checkOnlinePeerCollisions(): void {
     const peerSpec = getVehicleSpec(peer.veh);
     const dx = peer.pos.x - st.position.x;
     const dz = peer.pos.z - st.position.z;
-    const hitRadius = (mySpec.width + peerSpec.width) * 0.62 + 0.62;
+    const hitRadius = (mySpec.width + peerSpec.width) * 0.65 + 0.75;
+    if (Math.abs(st.position.y - peer.pos.y) > (mySpec.category === 'heli' || peerSpec.category === 'heli' ? 3.8 : 2.6)) continue;
     const distSq = dx * dx + dz * dz;
     if (distSq > hitRadius * hitRadius) continue;
 
@@ -859,8 +929,11 @@ function checkOnlinePeerCollisions(): void {
     const sy = (4.0 + power * 3.5) * -spinDir;
     const sz = (6.5 + power * 5.0) * spinDir;
 
-    // 1. Send launch impulse to the victim across the room!
-    multiplayer.sendPlayerHit(peer.id, peer.name, vx, vy, vz, sx, sy, sz, power);
+    // Damage dealt to victim (heavy truck / ferry / heli deals massive durability damage!)
+    const dmgDealt = Math.round(THREE.MathUtils.clamp((18 + impactSpeed * 0.9) * massRatio, 16, 75));
+
+    // 1. Send launch impulse + durability damage to victim across the room!
+    multiplayer.sendPlayerHit(peer.id, peer.name, vx, vy, vz, sx, sy, sz, power, dmgDealt);
 
     // 2. Instant local feedback (sparks, crash boom, camera shake, optimistic visual bump)
     const mid = new THREE.Vector3().addVectors(st.position, peer.pos).multiplyScalar(0.5);
@@ -872,13 +945,19 @@ function checkOnlinePeerCollisions(): void {
     peer.targetPos.z += dirZ * 3.2;
     peer.airborne = true;
 
-    appendChatMessage('💥 狠狠撞飛', `你把 ${peer.name} 撞飛上天了！！`);
-    showToast(`💥 BOOM！把 ${peer.name} 撞飛上淡水天空！`, 'ok');
+    appendChatMessage('💥 狠狠撞飛', `你把 ${peer.name} 撞飛上天 (-${dmgDealt} 耐久)！！`);
+    showToast(`💥 BOOM！把 ${peer.name} 撞飛 (-${dmgDealt} 耐久)！`, 'ok');
 
-    // 3. Recoil / mutual crash: if victim was MUCH heavier or smashing head-on fast, we bounce/fly too!
+    // 3. Recoil durability damage to attacker (scaled inversely by mass)
     const inverseMass = THREE.MathUtils.clamp(Math.sqrt(peerSpec.mass / mySpec.mass), 0.45, 2.2);
+    const selfDmg = Math.round(THREE.MathUtils.clamp((6 + impactSpeed * 0.32) * inverseMass, 5, 42));
+    const selfRes = physics.applyDamage(selfDmg);
+    if (selfRes.justExploded) {
+      triggerLocalExplosion(`高速撞擊 ${peer.name} 後耐久歸零爆炸！！`);
+      return;
+    }
+
     if (inverseMass > 1.35 && relSpeed > 18) {
-      // e.g. Cub slamming into Turbo Truck at 180 km/h bounces you skyward too!
       physics.applyLaunchImpulse(
         -dirX * Math.min(28, relSpeed * 0.55 * inverseMass),
         Math.min(18, 8.5 + relSpeed * 0.22 * inverseMass),
@@ -889,7 +968,6 @@ function checkOnlinePeerCollisions(): void {
       );
       audio.playCrashImpact(power, true);
     } else {
-      // Heavy rammer keeps plowing through with dramatic slight speed dip!
       st.speed *= 0.78;
     }
   }
@@ -918,6 +996,9 @@ function checkTrafficSignalCompliance(prevS: number, currS: number): void {
   }
 }
 
+let wakeEmitAcc = 0;
+let smokeEmitAcc = 0;
+
 function animate(): void {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -929,27 +1010,66 @@ function animate(): void {
   scenery.update(elapsed, dt);
   traffic.update(dt, physics.state.position, physics.state.s, physics.state.lateralOffset);
 
-  // 2. Update local vehicle physics & online player-to-player ramming!
+  // 2. Update local vehicle physics, durability HP, explosions & online player ramming!
   const input = readInput();
   const prevS = physics.state.s;
+  const spec = physics.getSpec();
   if (!inLobby) {
-    const physRes = physics.update(dt, input, route, traffic.agents);
+    const physRes = physics.update(dt, input, route, traffic.agents, elapsed);
+    if (physRes.justExploded) {
+      triggerLocalExplosion('耐久值歸零，當場炸成火球！！');
+    } else if (physRes.damageTaken > 0) {
+      crashEffects.spawnImpact(physics.state.position, 0.7);
+      audio.playCrashImpact(0.65, false);
+      camShake = Math.max(camShake, 0.55);
+      showToast(`⚠️ 車體受損 -${physRes.damageTaken} HP（剩餘 ${Math.round(physics.state.hp)}）`, 'warn');
+    }
     if (physRes.landedBounce) {
       crashEffects.spawnImpact(physics.state.position, 0.7);
       audio.playCrashImpact(0.6, false);
       camShake = Math.max(camShake, 0.65);
     }
-    if (physRes.hitTraffic && Math.abs(physics.state.speed) > 12) {
-      crashEffects.spawnImpact(physics.state.position, 0.55);
-      audio.playCrashImpact(0.55, false);
-      camShake = Math.max(camShake, 0.45);
+    if (physRes.shouldRespawn) {
+      physics.repairFull();
+      const smp = route.sampleAtS(physics.state.s);
+      if (spec.category === 'boat') {
+        const ws = route.getWaterSpawnForLandmark(selectedSpawn);
+        physics.teleport(ws.pos, ws.yaw, physics.state.s, 0);
+      } else if (spec.category === 'heli') {
+        physics.teleport(smp.position.clone().add(new THREE.Vector3(0, 28, 0)), Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, 0);
+      } else {
+        const lane = spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
+        physics.teleport(smp.position.clone().addScaledVector(smp.right, lane), Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
+      }
+      showToast('🛠️ 載具已修復完畢，滿血重生！', 'ok');
     }
     checkOnlinePeerCollisions();
-    checkTrafficSignalCompliance(prevS, physics.state.s);
+    if (spec.category === 'moto' || spec.category === 'car') {
+      checkTrafficSignalCompliance(prevS, physics.state.s);
+    }
+
+    // Boat foamy water-wake trail!
+    if (spec.category === 'boat' && Math.abs(physics.state.speed) > 4.5 && !physics.state.destroyed) {
+      wakeEmitAcc += dt;
+      if (wakeEmitAcc > 0.06) {
+        wakeEmitAcc = 0;
+        crashEffects.spawnWaterWake(physics.state.position, physics.state.yaw);
+      }
+    }
+
+    // Low durability smoke / flames trail (< 45% HP or destroyed wreck!)
+    const hpRatio = physics.state.hp / Math.max(1, physics.state.maxHp);
+    if (hpRatio < 0.45 || physics.state.destroyed) {
+      smokeEmitAcc += dt;
+      if (smokeEmitAcc > (hpRatio < 0.22 || physics.state.destroyed ? 0.07 : 0.14)) {
+        smokeEmitAcc = 0;
+        crashEffects.spawnDamagePuff(physics.state.position, hpRatio < 0.22 || physics.state.destroyed);
+      }
+    }
   }
   crashEffects.update(dt);
 
-  // 3. Apply physics state to local 3D vehicle visual
+  // 3. Apply physics state to local 3D vehicle visual (including Helicopter Rotors!)
   const st = physics.state;
   if (playerVisual.riderGroup && !inLobby) {
     playerVisual.riderGroup.visible = st.airborne || cameraMode !== 'cockpit';
@@ -957,6 +1077,12 @@ function animate(): void {
   playerVisual.root.position.copy(st.position);
   playerVisual.root.rotation.set(0, st.yaw, 0);
   playerVisual.bodyGroup.rotation.set(st.pitch, 0, st.lean);
+
+  if (playerVisual.mainRotor) {
+    const spinA = inLobby ? elapsed * 10 : st.rotorAngle;
+    playerVisual.mainRotor.rotation.y = spinA;
+    if (playerVisual.tailRotor) playerVisual.tailRotor.rotation.x = spinA * 1.9;
+  }
 
   if (playerVisual.steeringGroup) {
     playerVisual.steeringGroup.rotation.y = st.steerAngle;
@@ -1008,10 +1134,28 @@ function animate(): void {
     indRight.classList.toggle('on', input.steer < -0.2);
     indBrake.classList.toggle('on', st.braking);
 
-    // Location zone HUD
+    // Durability HP Bar HUD!
+    const hpPct = Math.max(0, Math.min(100, (st.hp / Math.max(1, st.maxHp)) * 100));
+    hudHpFill.style.width = `${hpPct}%`;
+    hudHpText.textContent = st.destroyed
+      ? `💥 爆炸 (${Math.ceil(Math.max(0, st.respawnTimer))}s)`
+      : `${Math.round(st.hp)} / ${st.maxHp}`;
+    hpPanelEl.classList.toggle('warn', hpPct < 60 && hpPct >= 30);
+    hpPanelEl.classList.toggle('danger', hpPct < 30);
+
+    // Location zone HUD (shows altitude for Heli, river for Boat, road zone for Land!)
     const zone = route.getZoneAtS(st.s);
-    hudZone.textContent = zone.name;
-    hudSubzone.textContent = `${zone.roadName} · 海拔 ${Math.round(st.position.y)}m`;
+    if (spec.category === 'heli') {
+      hudZone.textContent = `🚁 淡水空域 · ${zone.name}`;
+      hudSubzone.textContent = `飛行高度 ${Math.round(st.position.y)}m · 升降速 ${st.velY >= 0 ? '+' : ''}${Math.round(st.velY)} m/s`;
+    } else if (spec.category === 'boat') {
+      const seaLabel = st.position.z > route.openSeaNorthZ ? '台灣海峽外海海域' : '淡水河航道（可穿越雙大橋下）';
+      hudZone.textContent = `🚤 ${seaLabel}`;
+      hudSubzone.textContent = `鄰近 ${zone.name} · 吃水 0m`;
+    } else {
+      hudZone.textContent = zone.name;
+      hudSubzone.textContent = `${zone.roadName} · 海拔 ${Math.round(st.position.y)}m`;
+    }
 
     // Race countdown & finish check
     if (raceState === 'countdown') {

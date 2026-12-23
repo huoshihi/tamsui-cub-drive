@@ -32,7 +32,10 @@ export interface RemotePeer {
   lightsOn: boolean;
   hornOn: boolean;
   airborne: boolean;
+  hp: number;
+  dead: boolean;
   wheelSpin: number;
+  rotorAngle: number;
   lastSeen: number;
   nameplateEl: HTMLDivElement;
 }
@@ -69,6 +72,7 @@ export class MultiplayerManager {
   public onChatMessage?: (pkt: RoomChatPacket) => void;
   public onRaceStart?: (startAt: number, initiator: string) => void;
   public onPlayerHit?: (pkt: RoomChatPacket) => void;
+  public onPlayerExplode?: (pkt: RoomChatPacket) => void;
 
   constructor(scene: THREE.Scene, nameplateLayer: HTMLElement) {
     this.scene = scene;
@@ -161,6 +165,8 @@ export class MultiplayerManager {
       lgt: phys.lightsOn ? 1 : 0,
       hrn: phys.hornOn ? 1 : 0,
       air: phys.airborne ? 1 : 0,
+      hp: Math.round((phys.hp / Math.max(1, phys.maxHp)) * 100),
+      dead: phys.destroyed ? 1 : 0,
       t: Date.now(),
     };
 
@@ -179,7 +185,8 @@ export class MultiplayerManager {
     sx: number,
     sy: number,
     sz: number,
-    power: number
+    power: number,
+    dmg: number
   ): void {
     const pkt: RoomChatPacket = {
       type: 'hit',
@@ -194,6 +201,23 @@ export class MultiplayerManager {
       sy: Math.round(sy * 100) / 100,
       sz: Math.round(sz * 100) / 100,
       power: Math.round(power * 100) / 100,
+      dmg: Math.round(dmg),
+      t: Date.now(),
+    };
+    const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
+    const raw = JSON.stringify(pkt);
+    this.mqtt.publish(topic, raw);
+    this.bc?.postMessage({ topic, payload: raw });
+  }
+
+  public sendExplosion(pos: THREE.Vector3): void {
+    const pkt: RoomChatPacket = {
+      type: 'explode',
+      id: this.clientId,
+      name: this.nickname,
+      x: Math.round(pos.x * 10) / 10,
+      y: Math.round(pos.y * 10) / 10,
+      z: Math.round(pos.z * 10) / 10,
       t: Date.now(),
     };
     const topic = `${TOPIC_PREFIX}/${this.roomCode}/event`;
@@ -259,6 +283,8 @@ export class MultiplayerManager {
           this.onRaceStart?.(ev.startAt, ev.name);
         } else if (ev.type === 'hit') {
           this.onPlayerHit?.(ev);
+        } else if (ev.type === 'explode') {
+          this.onPlayerExplode?.(ev);
         } else {
           this.onChatMessage?.(ev);
         }
@@ -303,7 +329,10 @@ export class MultiplayerManager {
         lightsOn: pkt.lgt === 1,
         hornOn: pkt.hrn === 1,
         airborne: pkt.air === 1,
+        hp: pkt.hp ?? 100,
+        dead: pkt.dead === 1,
         wheelSpin: 0,
+        rotorAngle: 0,
         lastSeen: now,
         nameplateEl: tag,
       };
@@ -342,6 +371,8 @@ export class MultiplayerManager {
       peer.lightsOn = pkt.lgt === 1;
       peer.hornOn = pkt.hrn === 1;
       peer.airborne = pkt.air === 1;
+      peer.hp = pkt.hp ?? 100;
+      peer.dead = pkt.dead === 1;
       peer.lastSeen = now;
     }
   }
@@ -390,6 +421,11 @@ export class MultiplayerManager {
       for (const sw of peer.visual.spinWheels) {
         sw.rotation.x = peer.wheelSpin;
       }
+      if (peer.visual.mainRotor) {
+        peer.rotorAngle += (peer.dead ? 5 : 28) * dt;
+        peer.visual.mainRotor.rotation.y = peer.rotorAngle;
+        if (peer.visual.tailRotor) peer.visual.tailRotor.rotation.x = peer.rotorAngle * 1.9;
+      }
       for (const bm of peer.visual.brakeLights) {
         bm.emissiveIntensity = peer.braking ? 3.5 : 0.65;
       }
@@ -404,11 +440,11 @@ export class MultiplayerManager {
       }
 
       projVec.copy(peer.pos);
-      projVec.y += 2.25;
+      projVec.y += getVehicleSpec(peer.veh).category === 'heli' ? 4.2 : 2.35;
       projVec.project(camera);
 
       const dist = Math.round(localPos.distanceTo(peer.pos));
-      if (projVec.z < 1 && projVec.z > -1 && dist < 480) {
+      if (projVec.z < 1 && projVec.z > -1 && dist < 850) {
         const sx = (projVec.x * 0.5 + 0.5) * w;
         const sy = (-projVec.y * 0.5 + 0.5) * h;
         peer.nameplateEl.style.display = 'flex';
@@ -416,8 +452,8 @@ export class MultiplayerManager {
         peer.nameplateEl.style.top = `${sy}px`;
         const shortVeh = getVehicleSpec(peer.veh).name.split(' ')[0];
         const hornIcon = peer.hornOn ? ' 📯' : '';
-        const flyBadge = peer.airborne ? ' 🚀飛天中!' : '';
-        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}${flyBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
+        const statusBadge = peer.dead ? ' 💥爆炸!' : peer.airborne ? ' 🚀飛天!' : peer.hp < 98 ? ` ❤️${peer.hp}%` : '';
+        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}${statusBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
       } else {
         peer.nameplateEl.style.display = 'none';
       }

@@ -50,8 +50,8 @@ export class TrafficManager {
     this.route = route;
     this.signals = signals;
 
-    // 86 bustling Taiwanese street vehicles cruising continuously around the ENTIRE ~8km closed loop & BOTH bridges!
-    const totalAgents = 86;
+    // 110 lively Taiwanese vehicles distributed seamlessly around the ~13.8km Grand World loop!
+    const totalAgents = 110;
 
     for (let i = 0; i < totalAgents; i++) {
       const kind = SPAWN_POOL[i % SPAWN_POOL.length];

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { VehicleId, VehicleVisual } from '../types';
 import { buildCubMotorcycle } from './cubBuilder';
 import { buildExtraMotorcycle } from './extraBikesBuilder';
+import { buildPlayableBoat, buildPlayableHelicopter } from './airSeaBuilder';
 
 function createPlateCanvas(text: string, bg = '#f5f6f8', fg = '#111827'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -575,7 +576,7 @@ function buildSpecialCar(
 }
 
 /**
- * Unified factory for any playable vehicle (6 Motorcycles or 4 Street Cars).
+ * Unified factory for any playable vehicle (6 Motorcycles, 4 Cars, 2 Boats, 2 Helicopters).
  */
 export function buildPlayableVehicle(
   id: VehicleId,
@@ -587,6 +588,12 @@ export function buildPlayableVehicle(
   }
   if (id === 'superbike-r1' || id === 'cafe-racer-900' || id === 'taiwan-scooter-158') {
     return buildExtraMotorcycle(id, colorHex);
+  }
+  if (id === 'tamsui-speedboat-gt' || id === 'tamsui-ferry-turbo') {
+    return buildPlayableBoat(id, colorHex, secondaryHex);
+  }
+  if (id === 'rescue-heli-h1' || id === 'stealth-heli-x2') {
+    return buildPlayableHelicopter(id, colorHex, secondaryHex);
   }
   if (id === 'hyper-apex-v10' || id === 'tamsui-truck-turbo') {
     return buildSpecialCar(id, colorHex);

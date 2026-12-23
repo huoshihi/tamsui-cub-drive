@@ -1,10 +1,17 @@
 /**
  * Procedural Web Audio synthesizer:
- * - Authentic 125cc Cub thump, high-revving 14k RPM Superbike I4, Inline-4 GT, SUV, and Exotic V10!
- * - Speed-proportional coastal wind rush
- * - Distinct motorcycle vs car horn
- * - Synthesized crash boom + metallic crunch + airborne whoosh on player-to-player ramming!
+ * - Cub single-cyl, 14k Superbike I4, Inline-4, SUV, V10 Exotic, Marine Jetboat & Helicopter Rotor Chop!
+ * - Synthesized crash impact AND massive multi-stage Vehicle Explosion Boom!
  */
+export type EngineAudioType =
+  | 'cub-single'
+  | 'superbike-i4'
+  | 'inline-4'
+  | 'suv-v4'
+  | 'v10-exotic'
+  | 'boat-jet'
+  | 'heli-rotor';
+
 export class EngineAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -18,7 +25,7 @@ export class EngineAudio {
   private hornGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
 
-  private engineType: 'cub-single' | 'superbike-i4' | 'inline-4' | 'suv-v4' | 'v10-exotic' = 'cub-single';
+  private engineType: EngineAudioType = 'cub-single';
   public muted = false;
   private initialized = false;
 
@@ -69,7 +76,6 @@ export class EngineAudio {
     this.engineFilter = filter;
     this.engineGain = engGain;
 
-    // Shared noise buffer for wind + crash crunch
     const bufSize = ctx.sampleRate * 2;
     const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
     const data = noiseBuf.getChannelData(0);
@@ -94,7 +100,6 @@ export class EngineAudio {
     noiseSrc.start();
     this.windGain = wGain;
 
-    // Horn dual oscillators
     const hGain = ctx.createGain();
     hGain.gain.value = 0;
     const h1 = ctx.createOscillator();
@@ -117,7 +122,7 @@ export class EngineAudio {
     this.initialized = true;
   }
 
-  public setEngineType(type: 'cub-single' | 'superbike-i4' | 'inline-4' | 'suv-v4' | 'v10-exotic'): void {
+  public setEngineType(type: EngineAudioType): void {
     this.engineType = type;
   }
 
@@ -128,14 +133,10 @@ export class EngineAudio {
     }
   }
 
-  /**
-   * Plays a punchy impact boom + metallic crunch + optional flying launch whoosh!
-   */
   public playCrashImpact(power = 1.0, launched = false): void {
     if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // 1. Sub-bass impact punch
     const boom = this.ctx.createOscillator();
     const boomGain = this.ctx.createGain();
     boom.type = 'sine';
@@ -148,7 +149,6 @@ export class EngineAudio {
     boom.start(now);
     boom.stop(now + 0.4);
 
-    // 2. Metallic crunch noise burst
     const crunch = this.ctx.createBufferSource();
     crunch.buffer = this.noiseBuf;
     const cFilter = this.ctx.createBiquadFilter();
@@ -165,7 +165,6 @@ export class EngineAudio {
     crunch.start(now);
     crunch.stop(now + 0.38);
 
-    // 3. Dramatic launch whistle/whoosh when sent flying!
     if (launched) {
       const whoosh = this.ctx.createOscillator();
       const wGain = this.ctx.createGain();
@@ -180,6 +179,43 @@ export class EngineAudio {
       whoosh.start(now + 0.04);
       whoosh.stop(now + 0.8);
     }
+  }
+
+  /**
+   * Massive thunderous detonation boom when a player's durability reaches 0!
+   */
+  public playExplosion(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    // Deep chest-thumping shockwave sub-drop
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(160, now);
+    sub.frequency.exponentialRampToValueAtTime(20, now + 1.15);
+    subGain.gain.setValueAtTime(1.6, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 1.3);
+
+    // Roaring fireball lowpass noise roar
+    const roar = this.ctx.createBufferSource();
+    roar.buffer = this.noiseBuf;
+    const rFilter = this.ctx.createBiquadFilter();
+    rFilter.type = 'lowpass';
+    rFilter.frequency.setValueAtTime(2200, now);
+    rFilter.frequency.exponentialRampToValueAtTime(140, now + 1.45);
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(1.45, now);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+    roar.connect(rFilter);
+    rFilter.connect(rGain);
+    rGain.connect(this.masterGain);
+    roar.start(now);
+    roar.stop(now + 1.6);
   }
 
   public update(rpm: number, throttle: number, speedMs: number, hornOn: boolean, active: boolean): void {
@@ -198,8 +234,14 @@ export class EngineAudio {
     const isCub = this.engineType === 'cub-single';
     const isSuper = this.engineType === 'superbike-i4';
     const isV10 = this.engineType === 'v10-exotic';
+    const isHeli = this.engineType === 'heli-rotor';
+    const isBoat = this.engineType === 'boat-jet';
 
-    const baseHz = isCub
+    const baseHz = isHeli
+      ? 11 + (rpm / 5500) * 8 // rhythmic thumping helicopter rotor blade chop!
+      : isBoat
+      ? Math.max(28, (rpm / 60) * 1.15)
+      : isCub
       ? Math.max(18, (rpm / 60) * 0.52)
       : isSuper
       ? Math.max(55, (rpm / 60) * 1.95)
@@ -210,27 +252,37 @@ export class EngineAudio {
       : Math.max(32, (rpm / 60) * 1.25);
 
     this.oscPrimary.frequency.setTargetAtTime(baseHz, now, 0.04);
-    this.oscSub.frequency.setTargetAtTime(baseHz * (isCub ? 2.0 : isV10 ? 1.25 : 1.5), now, 0.04);
+    this.oscSub.frequency.setTargetAtTime(baseHz * (isHeli ? 2.5 : isCub ? 2.0 : isV10 ? 1.25 : 1.5), now, 0.04);
 
-    const filterCut = isCub
+    const filterCut = isHeli
+      ? 140 + (rpm / 6000) * 220
+      : isCub
       ? 190 + (rpm / 8500) * 650 + throttle * 280
       : isSuper || isV10
       ? 380 + (rpm / 14000) * 1850 + throttle * 600
       : 280 + (rpm / 7800) * 1150 + throttle * 420;
     this.engineFilter.frequency.setTargetAtTime(filterCut, now, 0.05);
 
-    const vol = (isCub ? 0.24 : 0.21) + throttle * 0.14;
+    const vol = (isHeli ? 0.30 : isCub ? 0.24 : 0.21) + throttle * 0.14;
     this.engineGain.gain.setTargetAtTime(vol, now, 0.05);
 
-    const windAmt = Math.min(0.22, Math.pow(Math.abs(speedMs) / 55, 1.5) * 0.22);
+    const windAmt = Math.min(0.24, Math.pow(Math.abs(speedMs) / 55, 1.5) * 0.22 + (isHeli ? 0.09 : 0));
     this.windGain.gain.setTargetAtTime(windAmt, now, 0.08);
 
     if (this.hornGain && this.hornOsc1 && this.hornOsc2) {
       if (hornOn) {
-        const motoHorn = isCub || isSuper;
-        this.hornOsc1.frequency.setTargetAtTime(motoHorn ? 560 : 410, now, 0.01);
-        this.hornOsc2.frequency.setTargetAtTime(motoHorn ? 1120 : 515, now, 0.01);
-        this.hornGain.gain.setTargetAtTime(0.32, now, 0.015);
+        if (isBoat) {
+          // Deep resonant marine ship foghorn!
+          this.hornOsc1.frequency.setTargetAtTime(155, now, 0.01);
+          this.hornOsc2.frequency.setTargetAtTime(195, now, 0.01);
+        } else if (isCub || isSuper) {
+          this.hornOsc1.frequency.setTargetAtTime(560, now, 0.01);
+          this.hornOsc2.frequency.setTargetAtTime(1120, now, 0.01);
+        } else {
+          this.hornOsc1.frequency.setTargetAtTime(410, now, 0.01);
+          this.hornOsc2.frequency.setTargetAtTime(515, now, 0.01);
+        }
+        this.hornGain.gain.setTargetAtTime(0.34, now, 0.015);
       } else {
         this.hornGain.gain.setTargetAtTime(0, now, 0.025);
       }

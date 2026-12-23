@@ -184,9 +184,9 @@ export function createTamsuiEnvironment(scene: THREE.Scene): TamsuiEnvironment {
     `,
   });
 
-  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(7600, 7600, 1, 1), waterMaterial);
+  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(11000, 11000, 1, 1), waterMaterial);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.set(500, 0.0, 1600); // spans entire Tamsui River channel + Taiwan Strait under both bridges!
+  waterMesh.position.set(550, 0.0, 1800); // spans entire 13.8km river + open Taiwan Strait sea!
   scene.add(waterMesh);
 
   const lampMats: THREE.MeshStandardMaterial[] = [];

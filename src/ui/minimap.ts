@@ -54,12 +54,13 @@ export class TamsuiMinimap {
     ctx.fillStyle = '#0c1f36';
     ctx.fillRect(0, 0, this.w, this.h);
 
-    // Subtle East Bank (Tamsui) & West Bank (Bali/Guanyin Mtn) landmass tint
-    const [riverEastX] = this.toCanvas(40, 1500);
-    const [riverWestX] = this.toCanvas(715, 1500);
+    // Subtle East Bank (Tamsui) & West Bank (Bali/Guanyin Mtn) landmass tint matching widened 900m river!
+    const [riverEastX] = this.toCanvas(this.route.riverEastX, 1800);
+    const [riverWestX] = this.toCanvas(this.route.riverWestX, 1800);
+    const [, openSeaY] = this.toCanvas(500, this.route.openSeaNorthZ + 40);
     ctx.fillStyle = '#182c24';
-    ctx.fillRect(riverEastX, 0, this.w - riverEastX, this.h);
-    ctx.fillRect(0, 0, riverWestX, this.h);
+    ctx.fillRect(riverEastX, openSeaY, this.w - riverEastX, this.h - openSeaY);
+    ctx.fillRect(0, openSeaY, riverWestX, this.h - openSeaY);
 
     // Draw closed ~8km road loop (highlight Danjiang & Guandu Bridges in crisp accents!)
     ctx.lineWidth = 3.5;
@@ -97,10 +98,11 @@ export class TamsuiMinimap {
     const marks: [string, number, number, number][] = [
       ['淡江大橋', (this.route.danjiangBridge.startS + this.route.danjiangBridge.endS) * 0.5, -22, -6],
       ['關渡大橋', (this.route.guanduBridge.startS + this.route.guanduBridge.endS) * 0.5, -22, 12],
-      ['淡大', this.route.spawnS.tamkang, -4, 3],
+      ['淡大', this.route.spawnS.tamkang, -2, 3],
       ['真理', this.route.spawnS.aletheia, -2, 3],
-      ['漁人', this.route.spawnS.wharf, 6, 4],
-      ['八里', this.route.spawnS.bali, -26, 4],
+      ['沙崙', this.route.spawnS.shalun, -2, 3],
+      ['觀音山', this.route.spawnS.guanyin, -32, 3],
+      ['八里', this.route.spawnS.bali, -24, 4],
     ];
     ctx.font = 'bold 9.5px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
