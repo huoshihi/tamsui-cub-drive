@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import {
   CameraMode,
+  CharacterAppearance,
   InputState,
   SpawnLandmarkId,
   TimeOfDay,
@@ -10,6 +11,21 @@ import {
   VehicleVisual,
 } from './types';
 import { VEHICLE_CATALOG, getVehicleSpec } from './config/vehicles';
+import {
+  BODY_BUILDS,
+  CHARACTER_PRESETS,
+  encodeAppearance,
+  HAIR_COLORS,
+  HAIR_STYLES,
+  HEADGEAR_OPTIONS,
+  loadSavedAppearance,
+  OUTFIT_STYLES,
+  PANTS_COLORS,
+  randomizeAppearance,
+  saveAppearance,
+  SKIN_SWATCHES,
+  TOP_COLORS,
+} from './config/character';
 import { buildPlayableVehicle } from './vehicles/carBuilder';
 import {
   TamsuiRoute,
@@ -20,6 +36,7 @@ import { createTamsuiEnvironment } from './world/environment';
 import { buildTamsuiScenery } from './world/tamsuiScenery';
 import { TrafficLightSystem } from './world/trafficLights';
 import { TrafficManager } from './world/trafficManager';
+import { GtaWorldManager, NearbyInteractTarget } from './world/gtaWorldManager';
 import { VehiclePhysics } from './physics/vehiclePhysics';
 import { EngineAudio } from './audio/engineAudio';
 import { MultiplayerManager } from './net/multiplayer';
@@ -28,7 +45,7 @@ import { CrashEffects } from './effects/crashEffects';
 import { StreetDuelSystem } from './fighter/duelSystem';
 
 // =========================================================================
-// INITIALIZE THREE.JS RENDERER & SCENE
+// INITIALIZE THREE.JS RENDERER & GREATER TAMSUI BAY WORLD
 // =========================================================================
 const container = document.getElementById('canvas-container')!;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -41,15 +58,15 @@ renderer.toneMappingExposure = 1.12;
 container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 3600);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 4200);
 
-// Build Tamsui World (Tamkang University -> Fisherman's Wharf)
 const env = createTamsuiEnvironment(scene);
 const route = new TamsuiRoute();
 route.buildRoadAndTerrainMeshes(scene);
 const scenery = buildTamsuiScenery(scene, route, env);
 const signals = new TrafficLightSystem(scene, route);
 const traffic = new TrafficManager(scene, route, signals);
+const gtaWorld = new GtaWorldManager(scene, route);
 const audio = new EngineAudio();
 const minimap = new TamsuiMinimap(
   document.getElementById('minimap-canvas') as HTMLCanvasElement,
@@ -66,6 +83,9 @@ const duel = new StreetDuelSystem(scene, route, crashEffects, audio);
 // APPLICATION STATE
 // =========================================================================
 let inLobby = true;
+let lobbyStudioTab: 'character' | 'garage' = 'character';
+let startMode: 'gta-foot' | 'vehicle' = 'gta-foot';
+let phoneOpen = false;
 let selectedCategory: 'all' | VehicleCategory = 'all';
 let selectedVehicleId: VehicleId = 'trail-cub-125';
 let selectedColorHex = getVehicleSpec('trail-cub-125').defaultColor;
@@ -74,18 +94,22 @@ let selectedSpawn: SpawnLandmarkId = 'tamkang';
 let timeOfDay: TimeOfDay = 'sunset';
 let cameraMode: CameraMode = 'chase';
 
-// Orbit drag angles (start on hero front-right 3/4 view showcasing headlight, forks & scrambler exhaust!)
-let orbitYaw = -2.32;
-let orbitPitch = 0.20;
+let playerAppearance: CharacterAppearance = loadSavedAppearance();
+let appearanceCode = encodeAppearance(playerAppearance);
+duel.applyAppearance(playerAppearance);
+
+// Orbit drag angles (Lobby preview + GTA 3rd-person on-foot camera + Orbit photo cam)
+let orbitYaw = 0.45;
+let orbitPitch = 0.16;
 let isDraggingCanvas = false;
 let dragStartX = 0;
 let dragStartY = 0;
 
-// Smooth chase camera state
 const camCurrentPos = new THREE.Vector3();
 const camCurrentLook = new THREE.Vector3();
+let duelCamYaw = 0;
 
-// Player vehicle & physics
+// Player personal vehicle & physics
 const initialSmp = route.sampleAtS(route.spawnS.tamkang);
 const initialLane = LANE_MOTO_OUTBOUND;
 const initialPos = initialSmp.position.clone().addScaledVector(initialSmp.right, initialLane);
@@ -101,14 +125,14 @@ let raceState: 'idle' | 'countdown' | 'running' = 'idle';
 let raceStartTimestamp = 0;
 let raceDistanceAccum = 0;
 
-// Traffic light compliance & player-vs-player collision cooldowns
 const crossedRedSet = new Map<number, number>();
 const peerHitCooldown = new Map<string, number>();
+let currentInteractTarget: NearbyInteractTarget | null = null;
 let camShake = 0;
 let toastTimer: number | null = null;
 
 // =========================================================================
-// DOM ELEMENTS & HELPERS
+// DOM ELEMENTS
 // =========================================================================
 const lobbyOverlay = document.getElementById('lobby-overlay')!;
 const hudEl = document.getElementById('hud')!;
@@ -145,6 +169,7 @@ const raceTimerEl = document.getElementById('race-timer')!;
 const raceProgressEl = document.getElementById('race-progress')!;
 const centerAnnounceEl = document.getElementById('center-announce')!;
 const duelHudEl = document.getElementById('duel-hud')!;
+const sfTopBarEl = document.getElementById('sf-top-bar')!;
 const btnToggleFoot = document.getElementById('btn-toggle-foot')!;
 const sfP1Name = document.getElementById('sf-p1-name')!;
 const sfP1HpNum = document.getElementById('sf-p1-hp-num')!;
@@ -158,10 +183,15 @@ const sfSuperPct = document.getElementById('sf-super-pct')!;
 const sfComboBox = document.getElementById('sf-combo-box')!;
 const sfComboNum = document.getElementById('sf-combo-num')!;
 const speedoClusterEl = document.getElementById('speedo-cluster')!;
+const gtaInteractEl = document.getElementById('gta-interact-prompt')!;
+const hudCashEl = document.getElementById('hud-cash')!;
+const hudWantedStarsEl = document.getElementById('hud-wanted-stars')!;
+const hudWantedSubEl = document.getElementById('hud-wanted-sub')!;
+const gtaPhoneEl = document.getElementById('gta-phone')!;
+const phoneVehicleListEl = document.getElementById('phone-vehicle-list')!;
 
-// Parse URL ?room=XXXX parameter so shared links auto-join the exact room!
 const urlParams = new URLSearchParams(window.location.search);
-const savedNick = localStorage.getItem('tamsui_nick') || `淡江騎士${Math.floor(10 + Math.random() * 89)}`;
+const savedNick = localStorage.getItem('tamsui_nick') || `淡江浪子${Math.floor(10 + Math.random() * 89)}`;
 inputNickname.value = savedNick;
 inputRoom.value = (urlParams.get('room') || localStorage.getItem('tamsui_room') || 'TAMSUI-01').toUpperCase();
 
@@ -171,10 +201,10 @@ function showToast(msg: string, variant: 'warn' | 'ok' | 'info' = 'warn'): void 
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     signalToastEl.classList.add('hidden');
-  }, 2600);
+  }, 2700);
 }
 
-function showCenterAnnounce(text: string, durationMs = 1300): void {
+function showCenterAnnounce(text: string, durationMs = 1500): void {
   centerAnnounceEl.textContent = text;
   centerAnnounceEl.classList.remove('hidden');
   window.setTimeout(() => {
@@ -206,6 +236,28 @@ function formatRaceTime(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
+function updateGtaHudStatus(): void {
+  hudCashEl.textContent = `$${gtaWorld.cash.toLocaleString()}`;
+  const w = gtaWorld.wantedLevel;
+  hudWantedStarsEl.textContent = '★'.repeat(w) + '☆'.repeat(5 - w);
+  hudWantedStarsEl.classList.toggle('wanted', w > 0);
+  if (w > 0) {
+    hudWantedSubEl.classList.remove('hidden');
+    hudWantedSubEl.textContent = gtaWorld.policeChasingClose
+      ? `🚨 ${w}星警網追捕中！擺脫警車即可消星`
+      : `🚓 甩開警車中... 剩餘 ${Math.ceil(Math.max(0, gtaWorld.evadeTimer))} 秒消星`;
+  } else {
+    hudWantedSubEl.classList.add('hidden');
+  }
+}
+
+function awardCash(amount: number, reason?: string): void {
+  gtaWorld.addCash(amount);
+  audio.playCashChime();
+  updateGtaHudStatus();
+  if (reason) showToast(`💵 +$${amount.toLocaleString()} ${reason}`, 'ok');
+}
+
 function copyInviteLink(): void {
   const code = (inputRoom.value.trim().toUpperCase() || 'TAMSUI-01').replace(/[^A-Z0-9_-]/g, '');
   inputRoom.value = code;
@@ -215,19 +267,116 @@ function copyInviteLink(): void {
   if (navigator.clipboard) {
     void navigator.clipboard.writeText(u.toString());
   }
-  showToast(`🔗 已複製房間連結（房號 ${code}），貼給朋友或開新分頁即可同房！`, 'info');
+  showToast(`🔗 已複製房間連結（房號 ${code}），分享給好友即可同房 GTA 連線！`, 'info');
 }
 
 // =========================================================================
-// VEHICLE SELECTION & SWAPPING
+// 3D CHARACTER CREATOR STUDIO UI
+// =========================================================================
+function applyAndSaveCharacter(): void {
+  appearanceCode = encodeAppearance(playerAppearance);
+  saveAppearance(playerAppearance);
+  duel.applyAppearance(playerAppearance);
+  renderCharacterCreator();
+}
+
+function renderCharacterCreator(): void {
+  // 1. Style Presets
+  const presetsEl = document.getElementById('char-presets')!;
+  presetsEl.innerHTML = '';
+  for (const pr of CHARACTER_PRESETS) {
+    const btn = document.createElement('button');
+    btn.className = 'char-pill';
+    btn.textContent = pr.name;
+    btn.title = pr.tag;
+    btn.onclick = () => {
+      playerAppearance = { ...pr.appearance };
+      applyAndSaveCharacter();
+    };
+    presetsEl.appendChild(btn);
+  }
+
+  // Helper for swatches
+  const renderDots = (
+    elId: string,
+    items: { name: string; hex: string }[],
+    currentHex: string,
+    onSelect: (hex: string) => void
+  ) => {
+    const el = document.getElementById(elId)!;
+    el.innerHTML = '';
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.className = `mini-dot-btn ${it.hex.toLowerCase() === currentHex.toLowerCase() ? 'active' : ''}`;
+      b.style.background = it.hex;
+      b.title = it.name;
+      b.onclick = () => {
+        onSelect(it.hex);
+        applyAndSaveCharacter();
+      };
+      el.appendChild(b);
+    }
+  };
+
+  // Helper for pills
+  const renderPills = <T extends string>(
+    elId: string,
+    items: { id: T; name: string }[],
+    current: T,
+    onSelect: (id: T) => void
+  ) => {
+    const el = document.getElementById(elId)!;
+    el.innerHTML = '';
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.className = `char-pill ${it.id === current ? 'active' : ''}`;
+      b.textContent = it.name;
+      b.onclick = () => {
+        onSelect(it.id);
+        applyAndSaveCharacter();
+      };
+      el.appendChild(b);
+    }
+  };
+
+  renderDots('char-skin-swatches', SKIN_SWATCHES, playerAppearance.skin, (h) => (playerAppearance.skin = h));
+  renderPills('char-hair-pills', HAIR_STYLES, playerAppearance.hairStyle, (id) => (playerAppearance.hairStyle = id));
+  renderDots('char-hair-colors', HAIR_COLORS, playerAppearance.hairColor, (h) => (playerAppearance.hairColor = h));
+  renderPills('char-headgear-pills', HEADGEAR_OPTIONS, playerAppearance.headgear, (id) => (playerAppearance.headgear = id));
+  renderPills('char-outfit-pills', OUTFIT_STYLES, playerAppearance.outfit, (id) => (playerAppearance.outfit = id));
+  renderDots('char-top-colors', TOP_COLORS, playerAppearance.topColor, (h) => {
+    playerAppearance.topColor = h;
+    playerAppearance.headgearColor = h;
+  });
+  renderDots('char-pants-colors', PANTS_COLORS, playerAppearance.pantsColor, (h) => (playerAppearance.pantsColor = h));
+  renderPills('char-build-pills', BODY_BUILDS, playerAppearance.build, (id) => (playerAppearance.build = id));
+}
+
+function positionLobbyPreviewActors(): void {
+  const st = physics.state;
+  const sideVec = new THREE.Vector3(-Math.cos(st.yaw), 0, Math.sin(st.yaw));
+  duel.pos.copy(st.position).addScaledVector(sideVec, -1.65);
+  duel.pos.y = st.position.y;
+  duel.yaw = st.yaw;
+  duel.rig.root.position.copy(duel.pos);
+  duel.rig.root.rotation.y = duel.yaw;
+  duel.rig.root.visible = true;
+}
+
+// =========================================================================
+// VEHICLE SELECTION, SWAPPING & GTA SMARTPHONE MECHANIC
 // =========================================================================
 function updateVehicleModeHint(): void {
+  if (duel.active) {
+    vehicleModeHintEl.classList.add('hidden');
+    return;
+  }
   const sp = getVehicleSpec(selectedVehicleId);
   if (sp.category === 'heli') {
     vehicleModeHintEl.textContent = '🚁 Space 爬升 · Q / Ctrl 下降 · WASD 飛行 · Shift 渦輪';
     vehicleModeHintEl.classList.remove('hidden');
   } else if (sp.category === 'boat') {
-    vehicleModeHintEl.textContent = '🚤 淡水河＆外海自由航行 · Shift 噴射 · H 鳴笛';
+    vehicleModeHintEl.textContent = '🚤 淡水河＆外海自由航行 · Shift 噴射 · H 船笛';
     vehicleModeHintEl.classList.remove('hidden');
   } else {
     vehicleModeHintEl.classList.add('hidden');
@@ -240,23 +389,24 @@ function triggerLocalExplosion(reasonText: string): void {
   audio.playExplosion();
   multiplayer.sendExplosion(pos);
   camShake = 2.2;
+  gtaWorld.addWantedStars(1);
+  updateGtaHudStatus();
   showCenterAnnounce('💥 耐久歸零！車輛爆炸！', 2800);
   appendChatMessage('🔥 爆炸現場', `${multiplayer.nickname} ${reasonText}`);
-  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+  broadcastCurrentState(true);
 }
 
 function rebuildPlayerVehicle(): void {
   scene.remove(playerVisual.root);
   playerVisual = buildPlayableVehicle(selectedVehicleId, selectedColorHex, selectedSecondaryHex);
   if (playerVisual.riderGroup) {
-    playerVisual.riderGroup.visible = !inLobby && cameraMode !== 'cockpit';
+    playerVisual.riderGroup.visible = !inLobby && !duel.active && cameraMode !== 'cockpit';
   }
   scene.add(playerVisual.root);
   const spec = getVehicleSpec(selectedVehicleId);
   physics.setSpec(spec);
   audio.setEngineType(spec.engineType);
   hudVehicleName.textContent = spec.name.split(' ')[0];
-  duel.setAccentColor(selectedColorHex);
   updateVehicleSpecUI();
   updateVehicleModeHint();
   applyLightingToVehicles();
@@ -271,7 +421,6 @@ function updateVehicleSpecUI(): void {
   (document.getElementById('bar-accel') as HTMLElement).style.width = `${sp.statAccel}%`;
   (document.getElementById('bar-handling') as HTMLElement).style.width = `${sp.statHandling}%`;
 
-  // Render paint swatches
   swatchesEl.innerHTML = '';
   for (const sw of sp.swatches) {
     const btn = document.createElement('button');
@@ -281,7 +430,6 @@ function updateVehicleSpecUI(): void {
       selectedColorHex = sw.hex;
       selectedSecondaryHex = sw.secondary;
       playerVisual.setColor(sw.hex, sw.secondary);
-      duel.setAccentColor(sw.hex);
       updateVehicleSpecUI();
     };
     swatchesEl.appendChild(btn);
@@ -317,7 +465,64 @@ function renderVehicleCards(): void {
   }
 }
 
+function renderPhoneVehicleList(): void {
+  phoneVehicleListEl.innerHTML = '';
+  for (const v of VEHICLE_CATALOG) {
+    const btn = document.createElement('button');
+    btn.className = 'phone-veh-btn';
+    btn.innerHTML = `<span>${v.icon} ${v.name.split(' ')[0]}</span><span class="phone-veh-tag">${v.maxSpeedKmh} km/h</span>`;
+    btn.onclick = () => {
+      summonVehicleViaMechanic(v.id);
+      setPhoneOpen(false);
+    };
+    phoneVehicleListEl.appendChild(btn);
+  }
+}
+
+/**
+ * GTA Mechanic delivery: instantly delivers any of the 14 vehicles right beside you (or drops you in)!
+ */
+function summonVehicleViaMechanic(vehId: VehicleId): void {
+  const sp = getVehicleSpec(vehId);
+  selectedVehicleId = vehId;
+  selectedColorHex = sp.defaultColor;
+  selectedSecondaryHex = sp.swatches[0]?.secondary;
+  rebuildPlayerVehicle();
+
+  const refPos = duel.active ? duel.pos : physics.state.position;
+  const refYaw = duel.active ? duel.yaw : physics.state.yaw;
+  const proj = route.findClosest(refPos, physics.state.s);
+
+  if (sp.category === 'boat') {
+    const ws = route.getWaterSpawnForLandmark(selectedSpawn);
+    ws.pos.z = THREE.MathUtils.clamp(refPos.z, route.riverSouthZ + 40, route.openSeaNorthZ + 400);
+    physics.teleport(ws.pos, 0, proj.sample.s, 0);
+    if (duel.active) enterDrivingUiFromFoot();
+    showToast(`🚤 技師已將「${sp.name.split(' ')[0]}」泊在淡水河航道並登船！`, 'ok');
+  } else if (sp.category === 'heli') {
+    const spawnP = refPos.clone().add(new THREE.Vector3(Math.sin(refYaw) * 4, 24, Math.cos(refYaw) * 4));
+    physics.teleport(spawnP, refYaw, proj.sample.s, proj.lateralOffset);
+    if (duel.active) enterDrivingUiFromFoot();
+    showToast(`🚁 技師空投「${sp.name.split(' ')[0]}」完成起飛！`, 'ok');
+  } else {
+    // Drop vehicle cleanly right beside you on the road!
+    const fwd = new THREE.Vector3(Math.sin(refYaw), 0, Math.cos(refYaw));
+    const dropPos = refPos.clone().addScaledVector(fwd, duel.active ? 3.5 : 0);
+    const dropProj = route.findClosest(dropPos, physics.state.s);
+    dropPos.y = dropProj.sample.elevation;
+    physics.teleport(dropPos, refYaw, dropProj.sample.s, dropProj.lateralOffset);
+    if (!duel.active) {
+      snapChaseCamera();
+      showToast(`🚗 已切換座駕：${sp.name.split(' ')[0]}！`, 'ok');
+    } else {
+      showToast(`🚗 技師已把「${sp.name.split(' ')[0]}」送到你面前！按 F 上車！`, 'ok');
+    }
+  }
+  broadcastCurrentState(true);
+}
+
 function teleportToLandmark(landmark: SpawnLandmarkId): void {
+  selectedSpawn = landmark;
   let hash = 0;
   for (let i = 0; i < multiplayer.clientId.length; i++) {
     hash = (hash * 31 + multiplayer.clientId.charCodeAt(i)) | 0;
@@ -330,23 +535,24 @@ function teleportToLandmark(landmark: SpawnLandmarkId): void {
   const s = route.wrapS(route.spawnS[landmark] + sOffset);
   const smp = route.sampleAtS(s);
 
-  if (spec.category === 'boat') {
-    // Spawn boats cleanly on open navigable Tamsui River water beside the landmark!
+  if (spec.category === 'boat' && !duel.active && !inLobby) {
     const waterSpawn = route.getWaterSpawnForLandmark(landmark);
     waterSpawn.pos.x += (slot - 2.5) * 6.5;
     physics.teleport(waterSpawn.pos, waterSpawn.yaw, s, 0);
-  } else if (spec.category === 'heli') {
-    // Spawn helicopters cleanly on road/air (in lobby parked nicely on road; when driving hover 28m overlooking landmark!)
+  } else if (spec.category === 'heli' && !duel.active && !inLobby) {
     const pos = smp.position.clone().addScaledVector(smp.right, latJitter);
-    if (!inLobby) pos.y += 28;
-    const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
-    physics.teleport(pos, yaw, s, latJitter);
+    pos.y += 28;
+    physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), s, latJitter);
   } else {
     const lane = (spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND) + latJitter;
     const pos = smp.position.clone().addScaledVector(smp.right, lane);
     const yaw = Math.atan2(smp.tangent.x, smp.tangent.z);
     physics.teleport(pos, yaw, s, lane);
+    if (duel.active) {
+      duel.enterOnFoot(pos, yaw);
+    }
   }
+  if (inLobby) positionLobbyPreviewActors();
   snapChaseCamera();
 }
 
@@ -366,20 +572,175 @@ function setTimePreset(tod: TimeOfDay): void {
     night: '🌃 夜景',
   };
   document.getElementById('btn-time-cycle')!.textContent = labelMap[tod];
-  document.querySelectorAll('.time-btn').forEach((b) => {
+  document.querySelectorAll('#time-tabs .time-btn').forEach((b) => {
     b.classList.toggle('active', b.getAttribute('data-time') === tod);
   });
 }
 
 function snapChaseCamera(): void {
-  const st = physics.state;
-  const back = new THREE.Vector3(-Math.sin(st.yaw), 0, -Math.cos(st.yaw));
-  camCurrentPos.copy(st.position).addScaledVector(back, 5.2).add(new THREE.Vector3(0, 2.5, 0));
-  camCurrentLook.copy(st.position).add(new THREE.Vector3(0, 1.1, 0));
+  const base = duel.active ? duel.pos : physics.state.position;
+  const yaw = duel.active ? duel.yaw : physics.state.yaw;
+  const back = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  camCurrentPos.copy(base).addScaledVector(back, 5.2).add(new THREE.Vector3(0, 2.5, 0));
+  camCurrentLook.copy(base).add(new THREE.Vector3(0, 1.2, 0));
+}
+
+function setPhoneOpen(open: boolean): void {
+  phoneOpen = open;
+  gtaPhoneEl.classList.toggle('hidden', !open);
+}
+
+function broadcastCurrentState(force = false): void {
+  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, force, {
+    active: duel.active,
+    pos: duel.pos,
+    yaw: duel.yaw,
+    action: duel.action,
+    hp: duel.hp,
+    appCode: appearanceCode,
+    wanted: gtaWorld.wantedLevel,
+  });
 }
 
 // =========================================================================
-// MULTIPLAYER ROOM UI SYNC
+// GTA ENTER VEHICLE / CARJACK / EXIT ON-FOOT SYSTEM (F KEY!)
+// =========================================================================
+function enterDrivingUiFromFoot(): void {
+  duel.exitToVehicle();
+  if (playerVisual.riderGroup) playerVisual.riderGroup.visible = cameraMode !== 'cockpit';
+  duelHudEl.classList.add('hidden');
+  gtaInteractEl.classList.add('hidden');
+  speedoClusterEl.classList.remove('hidden');
+  hpPanelEl.classList.remove('hidden');
+  document.querySelector('.mode-controls')?.classList.remove('hidden');
+  updateVehicleModeHint();
+  btnToggleFoot.textContent = '🥊 下車 (F)';
+  renderPlayerList();
+  snapChaseCamera();
+}
+
+function enterOnFootUiFromVehicle(): void {
+  physics.state.speed = 0;
+  physics.state.braking = true;
+  duel.applyAppearance(playerAppearance);
+  duel.enterOnFoot(physics.state.position, physics.state.yaw);
+  if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
+  duelHudEl.classList.remove('hidden');
+  speedoClusterEl.classList.add('hidden');
+  hpPanelEl.classList.add('hidden');
+  vehicleModeHintEl.classList.add('hidden');
+  btnToggleFoot.textContent = '🚗 上/搶車 (F)';
+  renderPlayerList();
+}
+
+function handleGtaInteractOrToggleFoot(): void {
+  if (inLobby) return;
+  audio.init();
+
+  // CASE A: Currently INSIDE A VEHICLE -> Step OUT on foot!
+  if (!duel.active) {
+    const sp = physics.getSpec();
+    if (sp.category === 'boat') {
+      // Hop onto the nearest Tamsui East Bank promenade cleanly!
+      const proj = route.findClosest(physics.state.position, physics.state.s);
+      const bankPos = proj.sample.position.clone().addScaledVector(proj.sample.right, -8.5);
+      bankPos.y = proj.sample.elevation + 0.18;
+      physics.state.speed = 0;
+      duel.applyAppearance(playerAppearance);
+      duel.enterOnFoot(bankPos, Math.atan2(proj.sample.tangent.x, proj.sample.tangent.z));
+      duelHudEl.classList.remove('hidden');
+      speedoClusterEl.classList.add('hidden');
+      hpPanelEl.classList.add('hidden');
+      vehicleModeHintEl.classList.add('hidden');
+      btnToggleFoot.textContent = '🚗 上/搶車 (F)';
+      showToast('🚶 已離船登岸！探索淡水街頭吧！', 'info');
+      broadcastCurrentState(true);
+      return;
+    }
+    if (sp.category === 'heli' && physics.state.position.y > route.estimateGroundHeight(physics.state.position) + 6) {
+      showToast('🚁 請先按 Q / Ctrl 降落至地面再下機！', 'warn');
+      return;
+    }
+    enterOnFootUiFromVehicle();
+    showToast('🚶 已下車！靠近任何路邊車或行駛車按 F 搶車，按 J/K/U/I/O 快打格鬥！', 'info');
+    broadcastCurrentState(true);
+    return;
+  }
+
+  // CASE B: Currently ON FOOT -> Check nearby interactable vehicle (Personal / World Parked / AI Carjack!)
+  const target = gtaWorld.findNearbyInteract(
+    duel.pos,
+    physics.state.position,
+    physics.state.yaw,
+    selectedVehicleId,
+    selectedColorHex,
+    selectedSecondaryHex,
+    traffic.agents
+  );
+
+  if (!target) {
+    showToast('🚗 附近沒有車！走到路邊載具／停機坪／行駛車輛旁按 F，或按 G 用手機叫車！', 'info');
+    return;
+  }
+
+  if (target.kind === 'personal') {
+    enterDrivingUiFromFoot();
+    showToast(`🏍️ 已回到你的 ${getVehicleSpec(selectedVehicleId).name.split(' ')[0]}！`, 'info');
+  } else if (target.kind === 'parked' && target.parkedRef) {
+    // Re-enable any previously driven parked spot? Swap cleanly!
+    selectedVehicleId = target.vehId;
+    selectedColorHex = target.color;
+    selectedSecondaryHex = target.secondary;
+    rebuildPlayerVehicle();
+
+    const proj = route.findClosest(target.pos);
+    const sp = getVehicleSpec(target.vehId);
+    const spawnPos = target.pos.clone();
+    if (sp.category === 'heli') spawnPos.y += 1.5;
+    physics.teleport(spawnPos, target.yaw, proj.sample.s, proj.lateralOffset);
+
+    // Hide the world parked copy briefly (respawns in 25s so friends can grab it too!)
+    const ref = target.parkedRef;
+    ref.active = false;
+    ref.visual.root.visible = false;
+    window.setTimeout(() => {
+      ref.active = true;
+      ref.visual.root.visible = true;
+    }, 25000);
+
+    enterDrivingUiFromFoot();
+    if (target.wantedGain > 0) {
+      const stars = gtaWorld.addWantedStars(target.wantedGain);
+      updateGtaHudStatus();
+      showToast(`🚨 強行劫持「${sp.name.split(' ')[0]}」！通緝提升至 ${stars} 星！`, 'warn');
+    } else {
+      showToast(`🔑 已偷開「${sp.name.split(' ')[0]}」！盡情飆吧！`, 'ok');
+    }
+  } else if (target.kind === 'traffic' && target.trafficRef) {
+    // TRUE GTA CARJACKING OFF THE LIVE STREET!
+    selectedVehicleId = target.vehId;
+    selectedColorHex = target.color;
+    selectedSecondaryHex = undefined;
+    rebuildPlayerVehicle();
+
+    const proj = route.findClosest(target.pos);
+    physics.teleport(target.pos, target.yaw, proj.sample.s, proj.lateralOffset);
+    // Move the hijacked AI traffic agent far down the loop so it disappears seamlessly!
+    target.trafficRef.s = route.wrapS(target.trafficRef.s + 1600);
+
+    enterDrivingUiFromFoot();
+    const stars = gtaWorld.addWantedStars(target.wantedGain);
+    updateGtaHudStatus();
+    audio.playFightWhoosh(0.9);
+    showCenterAnnounce(`🚨 街頭搶車！${'★'.repeat(stars)}`, 1500);
+    appendChatMessage('🚨 街頭通緝', `${multiplayer.nickname} 當街攔截搶車（通緝 ${stars}★）！`);
+  }
+
+  broadcastCurrentState(true);
+}
+
+// =========================================================================
+// MULTIPLAYER ROOM UI & EVENTS
 // =========================================================================
 function renderPlayerList(): void {
   const total = 1 + multiplayer.peers.size;
@@ -388,26 +749,25 @@ function renderPlayerList(): void {
 
   playerListEl.innerHTML = '';
 
-  // Self row
   const selfSpec = getVehicleSpec(selectedVehicleId);
   const selfRow = document.createElement('div');
   selfRow.className = 'player-row self';
   selfRow.innerHTML = `
     <div class="player-meta">
-      <span class="player-swatch" style="background:${selectedColorHex}"></span>
+      <span class="player-swatch" style="background:${playerAppearance.topColor}"></span>
       <div>
         <div class="player-name">${multiplayer.nickname} (你)</div>
-        <div class="player-veh">${selfSpec.name.split(' ')[0]}</div>
+        <div class="player-veh">${duel.active ? '🚶 徒步自由行動' : selfSpec.name.split(' ')[0]}</div>
       </div>
     </div>
-    <span style="font-size:10px;color:#fdba74;">駕駛中</span>
+    <span style="font-size:10px;color:#4ade80;">$${gtaWorld.cash.toLocaleString()}</span>
   `;
   playerListEl.appendChild(selfRow);
 
-  // Remote peers in the same room!
   for (const peer of multiplayer.peers.values()) {
     const pSpec = getVehicleSpec(peer.veh);
-    const dist = Math.round(physics.state.position.distanceTo(peer.pos));
+    const refPos = duel.active ? duel.pos : physics.state.position;
+    const dist = Math.round(refPos.distanceTo(peer.onFoot ? peer.fighterPos : peer.pos));
     const row = document.createElement('div');
     row.className = 'player-row';
     row.innerHTML = `
@@ -415,7 +775,7 @@ function renderPlayerList(): void {
         <span class="player-swatch" style="background:${peer.color}"></span>
         <div>
           <div class="player-name"></div>
-          <div class="player-veh">${pSpec.name.split(' ')[0]} · ${dist}m</div>
+          <div class="player-veh">${peer.onFoot ? '🚶徒步' : pSpec.name.split(' ')[0]} · ${dist}m</div>
         </div>
       </div>
     `;
@@ -425,9 +785,15 @@ function renderPlayerList(): void {
     tpBtn.className = 'tp-peer-btn';
     tpBtn.textContent = '找他';
     tpBtn.onclick = () => {
-      const proj = route.findClosest(peer.pos);
-      const offsetPos = peer.pos.clone().addScaledVector(proj.sample.right, -2.2);
-      physics.teleport(offsetPos, peer.yaw, proj.sample.s, proj.lateralOffset - 2.2);
+      const tgtP = peer.onFoot ? peer.fighterPos : peer.pos;
+      const proj = route.findClosest(tgtP);
+      const offsetPos = tgtP.clone().addScaledVector(proj.sample.right, -2.5);
+      if (duel.active) {
+        duel.pos.copy(offsetPos);
+        duel.pos.y = route.estimateGroundHeight(duel.pos);
+      } else {
+        physics.teleport(offsetPos, peer.yaw, proj.sample.s, proj.lateralOffset - 2.5);
+      }
       snapChaseCamera();
       showToast(`✨ 已傳送到 ${peer.name} 身旁！`, 'ok');
     };
@@ -443,54 +809,37 @@ multiplayer.onStatusChange = (online, label) => {
 multiplayer.onPeersChanged = () => renderPlayerList();
 multiplayer.onChatMessage = (pkt) => {
   if (pkt.type === 'race-finish' && pkt.raceTimeMs) {
-    appendChatMessage('🏁 完賽', `${pkt.name} 抵達漁人碼頭！成績 ${formatRaceTime(pkt.raceTimeMs)}`);
+    appendChatMessage('🏁 完賽', `${pkt.name} 完成環河大賽！成績 ${formatRaceTime(pkt.raceTimeMs)}`);
   } else if (pkt.text) {
     appendChatMessage(pkt.name, pkt.text);
   }
 };
 multiplayer.onRaceStart = (startAt, initiator) => {
-  appendChatMessage('🏁 房間競賽', `${initiator} 發起了淡大➔漁人碼頭計時賽！`);
-  if (!inLobby) {
-    startRaceLocal(startAt);
-  }
+  appendChatMessage('🏁 房間競賽', `${initiator} 發起了 14KM 雙橋環河大賽！`);
+  if (!inLobby) startRaceLocal(startAt);
 };
 multiplayer.onPlayerHit = (pkt) => {
-  if (pkt.targetId === multiplayer.clientId && !inLobby) {
+  if (pkt.targetId === multiplayer.clientId && !inLobby && !duel.active) {
     const power = pkt.power ?? 1.2;
     const dmg = pkt.dmg ?? Math.round(22 + power * 18);
     const dmgRes = physics.applyDamage(dmg);
-
     if (dmgRes.justExploded) {
       triggerLocalExplosion(`被 ${pkt.name} 撞爆成火球！！`);
     } else {
-      physics.applyLaunchImpulse(
-        pkt.vx ?? 16,
-        pkt.vy ?? 16,
-        pkt.vz ?? 16,
-        pkt.sx ?? 7,
-        pkt.sy ?? 5,
-        pkt.sz ?? 8
-      );
+      physics.applyLaunchImpulse(pkt.vx ?? 16, pkt.vy ?? 16, pkt.vz ?? 16, pkt.sx ?? 7, pkt.sy ?? 5, pkt.sz ?? 8);
       crashEffects.spawnImpact(physics.state.position, power);
       audio.playCrashImpact(power, true);
       camShake = Math.min(1.6, 0.75 + power * 0.45);
       showCenterAnnounce(`💥 被 ${pkt.name} 撞飛 (-${dmg} HP)！`, 1900);
-      appendChatMessage('💥 碰撞飛天', `你被 ${pkt.name} 狠狠撞飛 (-${dmg} 耐久)！`);
-      multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+      broadcastCurrentState(true);
     }
-  } else if (pkt.targetId) {
-    const targetPeer = multiplayer.peers.get(pkt.targetId);
-    if (targetPeer) {
-      crashEffects.spawnImpact(targetPeer.pos, pkt.power ?? 1.0);
-    }
-    appendChatMessage('💥 空中飛人', `${pkt.name} 把 ${pkt.targetName || '車友'} 撞飛上天！`);
   }
 };
 multiplayer.onPlayerExplode = (pkt) => {
   if (pkt.x !== undefined && pkt.y !== undefined && pkt.z !== undefined) {
     const ePos = new THREE.Vector3(pkt.x, pkt.y, pkt.z);
     crashEffects.spawnExplosion(ePos);
-    if (ePos.distanceTo(physics.state.position) < 420) {
+    if (ePos.distanceTo(duel.active ? duel.pos : physics.state.position) < 420) {
       audio.playExplosion();
     }
   }
@@ -524,68 +873,35 @@ multiplayer.onRemoteHadouken = (pkt) => {
 };
 multiplayer.onDuelKo = (pkt) => {
   appendChatMessage('🏆 街頭單挑 K.O.', `${pkt.name} 在淡水街頭擊倒了 ${pkt.targetName || '對手'}！`);
+  if (pkt.name === multiplayer.nickname) {
+    awardCash(1500, '街頭單挑 K.O. 獎金');
+  }
 };
 
-// Wire DuelSystem outbound events
 duel.onSendDuelHit = (tid, tname, mv, dmg, kx, ky, kz, isSup) => {
   multiplayer.sendDuelHit(tid, tname, mv, dmg, kx, ky, kz, isSup);
 };
 duel.onSendHadouken = (p, v, isSup) => multiplayer.sendHadouken(p, v, isSup);
-duel.onSendKo = (winner, loser) => multiplayer.sendDuelKo(winner, loser);
-duel.onAnnounce = (txt, dur) => showCenterAnnounce(txt, dur);
+duel.onSendKo = (winner, loser) => {
+  multiplayer.sendDuelKo(winner, loser);
+  if (winner === multiplayer.nickname) awardCash(1500, '擊倒對手賞金');
+};
+duel.onAnnounce = (txt, dur) => {
+  showCenterAnnounce(txt, dur);
+  if (txt.includes('擊倒')) {
+    awardCash(1200, '擊倒淡水拳王賞金');
+    gtaWorld.addWantedStars(1);
+    updateGtaHudStatus();
+  }
+};
 duel.onToast = (txt, v) => showToast(txt, v);
 duel.onShake = (amt) => (camShake = Math.max(camShake, amt));
 
-function toggleOnFootDuel(): void {
-  if (inLobby) return;
-  audio.init();
-  const sp = physics.getSpec();
-  if (!duel.active) {
-    if (sp.category === 'boat') {
-      showToast('🚤 請先靠岸或換成陸地載具／直升機降落後再下車單挑！', 'warn');
-      return;
-    }
-    if (sp.category === 'heli' && physics.state.position.y > route.estimateGroundHeight(physics.state.position) + 5) {
-      showToast('🚁 請先按 Q / Ctrl 降落至地面再下機單挑！', 'warn');
-      return;
-    }
-    physics.state.speed = 0;
-    physics.state.braking = true;
-    duel.setAccentColor(selectedColorHex);
-    duel.enterOnFoot(physics.state.position, physics.state.yaw);
-    if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
-    duelHudEl.classList.remove('hidden');
-    speedoClusterEl.classList.add('hidden');
-    hpPanelEl.classList.add('hidden');
-    vehicleModeHintEl.classList.add('hidden');
-    document.querySelector('.mode-controls')?.classList.add('hidden');
-    btnToggleFoot.textContent = '🏍️ 回到車上 (F)';
-    showToast('🥊 已下車進入「快打旋風街頭單挑模式」！按 V 召喚 AI 或找同房車友開打！', 'ok');
-  } else {
-    duel.exitToVehicle();
-    if (playerVisual.riderGroup) playerVisual.riderGroup.visible = cameraMode !== 'cockpit';
-    duelHudEl.classList.add('hidden');
-    speedoClusterEl.classList.remove('hidden');
-    hpPanelEl.classList.remove('hidden');
-    document.querySelector('.mode-controls')?.classList.remove('hidden');
-    updateVehicleModeHint();
-    btnToggleFoot.textContent = '🥊 下車單挑 (F)';
-    snapChaseCamera();
-    showToast('🏍️ 已回到座駕，繼續飆車！', 'info');
-  }
-  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true, {
-    active: duel.active,
-    pos: duel.pos,
-    yaw: duel.yaw,
-    action: duel.action,
-    hp: duel.hp,
-  });
-}
-
 // =========================================================================
-// RACE / TIME TRIAL LOGIC
+// RACE MODE
 // =========================================================================
 function startRaceLocal(startAtMs: number): void {
+  if (duel.active) enterDrivingUiFromFoot();
   teleportToLandmark('tamkang');
   raceState = 'countdown';
   raceStartTimestamp = startAtMs;
@@ -603,7 +919,7 @@ function triggerRoomRace(): void {
   }
   const startAt = Date.now() + 3400;
   multiplayer.sendRaceStart(startAt);
-  appendChatMessage('🏁 環河大賽', '全員準備！3 秒後從淡江大學山頂出發繞行淡江＆關渡雙橋一圈！');
+  appendChatMessage('🏁 環河大賽', '全員準備！3 秒後從淡江大學山頂出發繞行 14KM 雙橋大賽！');
   startRaceLocal(startAt);
 }
 
@@ -620,7 +936,15 @@ window.addEventListener('keydown', (e) => {
 
   if (inLobby) return;
   if (code === 'KeyF') {
-    toggleOnFootDuel();
+    handleGtaInteractOrToggleFoot();
+    return;
+  }
+  if (code === 'KeyG') {
+    setPhoneOpen(!phoneOpen);
+    return;
+  }
+  if (code === 'Escape' && phoneOpen) {
+    setPhoneOpen(false);
     return;
   }
   if (duel.active) {
@@ -632,14 +956,10 @@ window.addEventListener('keydown', (e) => {
     if (code === 'KeyV') {
       if (duel.isAiActive()) {
         duel.dismissAiRival();
-        showToast('🤖 已結束 AI 挑戰', 'info');
+        showToast('🤖 已結束街頭 AI 單挑', 'info');
       } else {
         duel.spawnAiRival();
       }
-    }
-    if (code === 'KeyG') {
-      toggleOnFootDuel();
-      openGarage();
     }
     return;
   }
@@ -649,29 +969,15 @@ window.addEventListener('keydown', (e) => {
     showToast(physics.state.lightsOn ? '💡 大燈已開啟' : '💡 大燈已關閉', 'info');
   }
   if (code === 'KeyR') {
-    const spec = getVehicleSpec(selectedVehicleId);
-    const smp = route.sampleAtS(physics.state.s);
-    if (spec.category === 'boat') {
-      const ws = route.getWaterSpawnForLandmark(selectedSpawn);
-      physics.teleport(ws.pos, ws.yaw, physics.state.s, 0);
-    } else if (spec.category === 'heli') {
-      const pos = smp.position.clone().add(new THREE.Vector3(0, 25, 0));
-      physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, 0);
-    } else {
-      const lane = spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
-      const pos = smp.position.clone().addScaledVector(smp.right, lane);
-      physics.teleport(pos, Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
-    }
+    teleportToLandmark(selectedSpawn);
     showToast('🔄 已重置回安全位置', 'info');
   }
-  if (code === 'KeyG') openGarage();
 });
 
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
 });
 
-// Mouse / touch drag for 360° Showroom & Orbit Photo Camera
 renderer.domElement.addEventListener('pointerdown', (e) => {
   isDraggingCanvas = true;
   dragStartX = e.clientX;
@@ -684,7 +990,7 @@ window.addEventListener('pointermove', (e) => {
   dragStartX = e.clientX;
   dragStartY = e.clientY;
   orbitYaw -= dx * 0.008;
-  orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.06, 0.72);
+  orbitPitch = THREE.MathUtils.clamp(orbitPitch + dy * 0.005, 0.05, 0.72);
 });
 window.addEventListener('pointerup', () => {
   isDraggingCanvas = false;
@@ -735,33 +1041,47 @@ function readInput(): InputState {
 function cycleCamera(): void {
   const modes: CameraMode[] = ['chase', 'cinematic', 'cockpit', 'orbit'];
   const labels: Record<CameraMode, string> = {
-    chase: '🎥 追尾視角',
-    cinematic: '🎬 低角運鏡',
-    cockpit: '🏍️ 第一人稱車把',
-    orbit: '📷 自由環景',
+    chase: '🎥 追尾',
+    cinematic: '🎬 運鏡',
+    cockpit: '🏍️ 第一人稱',
+    orbit: '📷 環景',
   };
   const next = modes[(modes.indexOf(cameraMode) + 1) % modes.length];
   cameraMode = next;
   document.getElementById('btn-cam-cycle')!.textContent = labels[next];
   if (playerVisual.riderGroup) {
-    playerVisual.riderGroup.visible = next !== 'cockpit';
+    playerVisual.riderGroup.visible = !duel.active && next !== 'cockpit';
   }
 }
 
-function openGarage(): void {
-  if (duel.active) toggleOnFootDuel();
+function openCharacterStudio(tab: 'character' | 'garage' = 'character'): void {
+  setPhoneOpen(false);
+  if (duel.active) duel.exitToVehicle();
   inLobby = true;
-  orbitYaw = -2.32;
-  orbitPitch = 0.20;
+  lobbyStudioTab = tab;
+  orbitYaw = tab === 'character' ? 0.35 : -2.32;
+  orbitPitch = 0.16;
   lobbyOverlay.classList.remove('hidden');
   hudEl.classList.add('hidden');
   if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
   physics.state.speed = 0;
+  positionLobbyPreviewActors();
+  switchLobbyStudioTab(tab);
 }
 
-function enterStreet(): void {
+function switchLobbyStudioTab(tab: 'character' | 'garage'): void {
+  lobbyStudioTab = tab;
+  document.querySelectorAll('.studio-tab').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-studio') === tab);
+  });
+  document.getElementById('panel-character')!.classList.toggle('hidden', tab !== 'character');
+  document.getElementById('panel-garage')!.classList.toggle('hidden', tab !== 'garage');
+  orbitYaw = tab === 'character' ? 0.35 : -2.32;
+}
+
+function enterGtaWorld(): void {
   audio.init();
-  const nick = inputNickname.value.trim() || '淡江騎士';
+  const nick = inputNickname.value.trim() || '淡江浪子';
   const room = (inputRoom.value.trim().toUpperCase() || 'TAMSUI-01').replace(/[^A-Z0-9_-]/g, '');
   inputNickname.value = nick;
   inputRoom.value = room;
@@ -772,17 +1092,33 @@ function enterStreet(): void {
   lobbyOverlay.classList.add('hidden');
   hudEl.classList.remove('hidden');
 
-  if (playerVisual.riderGroup) {
-    playerVisual.riderGroup.visible = cameraMode !== 'cockpit';
+  teleportToLandmark(selectedSpawn);
+
+  if (startMode === 'gta-foot') {
+    enterOnFootUiFromVehicle();
+    showToast('🌆 歡迎來到淡水 GTA！按 F 搶路邊任何車／登直升機，按 G 開手機，按 V 街頭單挑！', 'ok');
+  } else {
+    enterDrivingUiFromFoot();
   }
 
-  teleportToLandmark(selectedSpawn);
   multiplayer.joinRoom(room, nick);
-  multiplayer.broadcastState(physics.state, selectedVehicleId, selectedColorHex, selectedSecondaryHex, true);
+  broadcastCurrentState(true);
   renderPlayerList();
+  updateGtaHudStatus();
 }
 
-// Category filter buttons
+// Lobby tabs & buttons
+document.querySelectorAll('.studio-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    switchLobbyStudioTab(btn.getAttribute('data-studio') as 'character' | 'garage');
+  });
+});
+
+document.getElementById('btn-rand-char')!.addEventListener('click', () => {
+  playerAppearance = randomizeAppearance();
+  applyAndSaveCharacter();
+});
+
 document.querySelectorAll('.cat-tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     selectedCategory = btn.getAttribute('data-cat') as 'all' | VehicleCategory;
@@ -792,14 +1128,20 @@ document.querySelectorAll('.cat-tab').forEach((btn) => {
   });
 });
 
-// Time of day tabs in lobby
-document.querySelectorAll('.time-btn').forEach((btn) => {
+document.querySelectorAll('#start-mode-tabs .time-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    startMode = btn.getAttribute('data-startmode') as 'gta-foot' | 'vehicle';
+    document.querySelectorAll('#start-mode-tabs .time-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+document.querySelectorAll('#time-tabs .time-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     setTimePreset(btn.getAttribute('data-time') as TimeOfDay);
   });
 });
 
-// Spawn landmark tabs in lobby
 document.querySelectorAll('.spawn-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     selectedSpawn = btn.getAttribute('data-spawn') as SpawnLandmarkId;
@@ -809,14 +1151,55 @@ document.querySelectorAll('.spawn-btn').forEach((btn) => {
   });
 });
 
-document.getElementById('btn-start-drive')!.addEventListener('click', enterStreet);
-document.getElementById('btn-toggle-foot')!.addEventListener('click', toggleOnFootDuel);
+document.getElementById('btn-start-drive')!.addEventListener('click', enterGtaWorld);
+document.getElementById('btn-toggle-foot')!.addEventListener('click', handleGtaInteractOrToggleFoot);
+gtaInteractEl.addEventListener('click', handleGtaInteractOrToggleFoot);
+document.getElementById('btn-open-phone')!.addEventListener('click', () => setPhoneOpen(!phoneOpen));
+document.getElementById('btn-close-phone')!.addEventListener('click', () => setPhoneOpen(false));
+document.getElementById('btn-open-garage')!.addEventListener('click', () => openCharacterStudio('character'));
+
+document.getElementById('phone-clear-wanted')!.addEventListener('click', () => {
+  if (gtaWorld.wantedLevel <= 0) {
+    showToast('✅ 目前沒有通緝星級！', 'info');
+    return;
+  }
+  if (gtaWorld.cash < 500) {
+    showToast('💸 現金不足 $500！去單挑或甩掉警車賺錢吧！', 'warn');
+    return;
+  }
+  gtaWorld.addCash(-500);
+  gtaWorld.clearWanted();
+  updateGtaHudStatus();
+  setPhoneOpen(false);
+  showToast('👮 已打通關節，淡水警網全面解除通緝 (-$500)！', 'ok');
+});
+
+document.getElementById('phone-repair')!.addEventListener('click', () => {
+  if (gtaWorld.cash < 200) {
+    showToast('💸 現金不足 $200！', 'warn');
+    return;
+  }
+  gtaWorld.addCash(-200);
+  physics.repairFull();
+  duel.hp = 100;
+  updateGtaHudStatus();
+  setPhoneOpen(false);
+  showToast('🛠️ 載具與角色已滿血修復 (-$200)！', 'ok');
+});
+
+document.getElementById('phone-edit-char')!.addEventListener('click', () => openCharacterStudio('character'));
+document.getElementById('phone-summon-ai')!.addEventListener('click', () => {
+  setPhoneOpen(false);
+  if (!duel.active) enterOnFootUiFromVehicle();
+  duel.spawnAiRival();
+});
+
 document.getElementById('sf-btn-punch')!.addEventListener('click', () => duel.triggerPunch());
 document.getElementById('sf-btn-kick')!.addEventListener('click', () => duel.triggerKick());
 document.getElementById('sf-btn-shoryuken')!.addEventListener('click', () => duel.triggerShoryuken());
 document.getElementById('sf-btn-hadouken')!.addEventListener('click', () => duel.triggerHadouken());
 document.getElementById('sf-btn-super')!.addEventListener('click', () => duel.triggerSuperArt());
-document.getElementById('sf-btn-board')!.addEventListener('click', toggleOnFootDuel);
+document.getElementById('sf-btn-board')!.addEventListener('click', handleGtaInteractOrToggleFoot);
 document.getElementById('sf-btn-ai')!.addEventListener('click', () => {
   if (duel.isAiActive()) {
     duel.dismissAiRival();
@@ -825,10 +1208,10 @@ document.getElementById('sf-btn-ai')!.addEventListener('click', () => {
     duel.spawnAiRival();
   }
 });
+
 document.getElementById('btn-copy-link')!.addEventListener('click', copyInviteLink);
 document.getElementById('btn-hud-copy')!.addEventListener('click', copyInviteLink);
 document.getElementById('btn-cam-cycle')!.addEventListener('click', cycleCamera);
-document.getElementById('btn-open-garage')!.addEventListener('click', openGarage);
 document.getElementById('btn-start-race')!.addEventListener('click', triggerRoomRace);
 
 document.getElementById('btn-time-cycle')!.addEventListener('click', () => {
@@ -839,7 +1222,7 @@ document.getElementById('btn-time-cycle')!.addEventListener('click', () => {
 document.getElementById('btn-sound-toggle')!.addEventListener('click', () => {
   audio.init();
   audio.setMuted(!audio.muted);
-  document.getElementById('btn-sound-toggle')!.textContent = audio.muted ? '🔇 靜音' : '🔊 音效開';
+  document.getElementById('btn-sound-toggle')!.textContent = audio.muted ? '🔇 靜音' : '🔊 音效';
 });
 
 document.getElementById('btn-toggle-players')!.addEventListener('click', () => {
@@ -850,25 +1233,25 @@ document.querySelectorAll('.warp-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const lm = btn.getAttribute('data-warp') as SpawnLandmarkId;
     teleportToLandmark(lm);
-    showToast(`📍 已快速傳送至 ${btn.textContent}`, 'info');
+    showToast(`📍 GPS 快速傳送至 ${btn.textContent}`, 'info');
   });
 });
 
 document.querySelectorAll('.ping-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    const txt = btn.getAttribute('data-ping') || '';
-    multiplayer.sendChat(txt);
+    multiplayer.sendChat(btn.getAttribute('data-ping') || '');
   });
 });
 
 // Initial UI setup
 if (playerVisual.riderGroup) playerVisual.riderGroup.visible = false;
+renderCharacterCreator();
 renderVehicleCards();
+renderPhoneVehicleList();
 updateVehicleSpecUI();
 teleportToLandmark('tamkang');
 setTimePreset('sunset');
-
-// Connect in background immediately so room status is warm
+updateGtaHudStatus();
 multiplayer.joinRoom(inputRoom.value, inputNickname.value);
 
 // =========================================================================
@@ -877,6 +1260,8 @@ multiplayer.joinRoom(inputRoom.value, inputNickname.value);
 const clock = new THREE.Clock();
 let lastCountdownNum = -1;
 let peerListRefreshAcc = 0;
+let wakeEmitAcc = 0;
+let smokeEmitAcc = 0;
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -884,24 +1269,41 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-let duelCamYaw = 0;
-
 function updateCamera(dt: number, elapsed: number): void {
   const st = physics.state;
   const spec = getVehicleSpec(selectedVehicleId);
   const isMoto = spec.category === 'moto';
 
-  // CINEMATIC STREET FIGHTER 2.5D SIDE-DUEL / ON-FOOT CAMERA!
-  if (!inLobby && duel.active) {
+  // 1. LOBBY SHOWROOM: Focus close-up on Custom Character OR Selected Vehicle!
+  if (inLobby) {
+    if (!isDraggingCanvas) {
+      orbitYaw += dt * 0.22;
+    }
+    const focusChar = lobbyStudioTab === 'character';
+    const basePos = focusChar ? duel.pos : st.position;
+    const radius = focusChar ? 3.75 : isMoto ? 3.35 : spec.category === 'heli' ? 12.2 : spec.category === 'boat' ? 9.8 : 5.4;
+    const target = basePos.clone().add(new THREE.Vector3(0, focusChar ? 1.15 : isMoto ? 0.85 : spec.category === 'heli' ? 1.8 : 1.15, 0));
+    camera.position.set(
+      target.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
+      target.y + Math.sin(orbitPitch) * radius + 0.15,
+      target.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * radius
+    );
+    camera.lookAt(target);
+    camera.fov = THREE.MathUtils.lerp(camera.fov, focusChar ? 42 : 46, Math.min(1, dt * 6));
+    camera.updateProjectionMatrix();
+    return;
+  }
+
+  // 2. GTA ON-FOOT FREE-ROAM / STREET FIGHTER 2.5D DUEL CAMERA!
+  if (duel.active) {
     const snap = duel.getHudSnapshot(multiplayer.nickname, multiplayer.peers);
     if (snap.hasOpponent && snap.p2Pos) {
-      // Classic Street Fighter side-perpendicular arena camera framing BOTH fighters cleanly!
+      // Classic Street Fighter 2.5D perpendicular arena framing BOTH fighters!
       const mid = new THREE.Vector3().addVectors(duel.pos, snap.p2Pos).multiplyScalar(0.5);
       const axis = new THREE.Vector3().subVectors(snap.p2Pos, duel.pos);
       const sep = Math.max(3.5, Math.min(20, Math.hypot(axis.x, axis.z)));
       const dirX = axis.x / (Math.hypot(axis.x, axis.z) || 1);
       const dirZ = axis.z / (Math.hypot(axis.x, axis.z) || 1);
-      // Perpendicular side vector
       const sideX = -dirZ;
       const sideZ = dirX;
       const camDist = 5.4 + sep * 0.65;
@@ -912,14 +1314,17 @@ function updateCamera(dt: number, elapsed: number): void {
       camCurrentLook.lerp(lookTgt, Math.min(1, dt * 10));
       duelCamYaw = Math.atan2(lookTgt.x - camCurrentPos.x, lookTgt.z - camCurrentPos.z);
     } else {
-      // Free walking on-foot over-the-shoulder view
-      const backX = -Math.sin(duel.yaw);
-      const backZ = -Math.cos(duel.yaw);
-      const desired = new THREE.Vector3(duel.pos.x + backX * 4.8, duel.pos.y + 2.35, duel.pos.z + backZ * 4.8);
-      const lookTgt = new THREE.Vector3(duel.pos.x + Math.sin(duel.yaw) * 3.5, duel.pos.y + 1.35, duel.pos.z + Math.cos(duel.yaw) * 3.5);
-      camCurrentPos.lerp(desired, Math.min(1, dt * 8));
-      camCurrentLook.lerp(lookTgt, Math.min(1, dt * 10));
-      duelCamYaw = duel.yaw;
+      // Classic GTA V Third-Person On-Foot Orbit Camera (drag mouse to look around freely!)
+      const camRad = 4.6;
+      const desired = new THREE.Vector3(
+        duel.pos.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * camRad,
+        duel.pos.y + 1.55 + Math.sin(orbitPitch) * camRad,
+        duel.pos.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * camRad
+      );
+      const lookTgt = new THREE.Vector3(duel.pos.x, duel.pos.y + 1.45, duel.pos.z);
+      camCurrentPos.lerp(desired, Math.min(1, dt * 10));
+      camCurrentLook.lerp(lookTgt, Math.min(1, dt * 12));
+      duelCamYaw = Math.atan2(lookTgt.x - camCurrentPos.x, lookTgt.z - camCurrentPos.z);
     }
 
     if (camShake > 0.005) {
@@ -931,36 +1336,17 @@ function updateCamera(dt: number, elapsed: number): void {
       camera.position.copy(camCurrentPos);
     }
     camera.lookAt(camCurrentLook);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, 52, Math.min(1, dt * 6));
+    camera.fov = THREE.MathUtils.lerp(camera.fov, 54, Math.min(1, dt * 6));
     camera.updateProjectionMatrix();
     return;
   }
 
-  if (inLobby) {
-    if (!isDraggingCanvas) {
-      orbitYaw += dt * 0.24;
-    }
-    const radius = isMoto ? 3.25 : spec.category === 'heli' ? 12.2 : spec.category === 'boat' ? 9.8 : 5.4;
-    const target = st.position.clone().add(new THREE.Vector3(0, isMoto ? 0.85 : spec.category === 'heli' ? 1.8 : 1.15, 0));
-    camera.position.set(
-      target.x + Math.sin(orbitYaw) * Math.cos(orbitPitch) * radius,
-      target.y + Math.sin(orbitPitch) * radius + 0.35,
-      target.z + Math.cos(orbitYaw) * Math.cos(orbitPitch) * radius
-    );
-    camera.lookAt(target);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, 46, Math.min(1, dt * 6));
-    camera.updateProjectionMatrix();
-    return;
-  }
-
+  // 3. VEHICLE DRIVING / BOATING / FLYING CAMERAS
   const fwd = new THREE.Vector3(Math.sin(st.yaw), 0, Math.cos(st.yaw));
   const right = new THREE.Vector3(-Math.cos(st.yaw), 0, Math.sin(st.yaw));
 
-  // While airborne & tumbling, temporarily show external camera so you can watch your vehicle soar & flip!
   if (cameraMode === 'cockpit' && !st.airborne) {
-    // True 1st-person motorcycle handlebar / car cockpit view!
     const eyeLocal = playerVisual.firstPersonOffset.clone();
-    // Apply vehicle body pitch & lean to eye offset
     eyeLocal.applyEuler(new THREE.Euler(st.pitch, 0, st.lean, 'YXZ'));
     eyeLocal.applyAxisAngle(new THREE.Vector3(0, 1, 0), st.yaw);
     camera.position.copy(st.position).add(eyeLocal);
@@ -970,7 +1356,6 @@ function updateCamera(dt: number, elapsed: number): void {
       .addScaledVector(fwd, 14)
       .add(new THREE.Vector3(0, (isMoto ? 0.55 : 1.0) - Math.sin(st.pitch) * 14, 0));
     camera.lookAt(lookAhead);
-    // Subtle authentic helmet bank in corners!
     camera.rotation.z += st.lean * 0.28;
     camera.fov = THREE.MathUtils.lerp(camera.fov, 72 + Math.abs(st.speed) * 0.25, Math.min(1, dt * 6));
     camera.updateProjectionMatrix();
@@ -991,7 +1376,6 @@ function updateCamera(dt: number, elapsed: number): void {
     return;
   }
 
-  // Dramatic cinematic airborne tracking cam so you watch your vehicle flip cleanly dead-center across the sky!
   if (st.airborne) {
     const desiredAirPos = st.position.clone().add(new THREE.Vector3(-4.5, 4.2, -7.8));
     camCurrentPos.lerp(desiredAirPos, Math.min(1, dt * 6));
@@ -1003,7 +1387,6 @@ function updateCamera(dt: number, elapsed: number): void {
     return;
   }
 
-  // Smooth Chase / Low-Slung Cinematic Camera (scaled smoothly for Moto, Car, Boat & Helicopter!)
   const isCine = cameraMode === 'cinematic';
   const isBoat = spec.category === 'boat';
   const isHeli = spec.category === 'heli';
@@ -1021,15 +1404,12 @@ function updateCamera(dt: number, elapsed: number): void {
     .addScaledVector(fwd, 9.0)
     .add(new THREE.Vector3(0, isMoto ? 1.15 : 1.25, 0));
 
-  const smooth = Math.min(1, dt * 7.8);
-  camCurrentPos.lerp(desiredPos, smooth);
+  camCurrentPos.lerp(desiredPos, Math.min(1, dt * 7.8));
   camCurrentLook.lerp(desiredLook, Math.min(1, dt * 10));
 
-  // Prevent camera clipping below road elevation
   const minCamY = st.position.y + 0.7;
   if (camCurrentPos.y < minCamY) camCurrentPos.y = minCamY;
 
-  // Apply punchy camera shake on player collisions!
   if (camShake > 0.005) {
     const sx = (Math.random() - 0.5) * camShake * 0.9;
     const sy = (Math.random() - 0.5) * camShake * 0.75;
@@ -1040,20 +1420,15 @@ function updateCamera(dt: number, elapsed: number): void {
   }
   camera.lookAt(camCurrentLook);
 
-  // Dynamic FOV speed rush (scales nicely all the way to 350+ km/h!)
   const targetFov = 56 + Math.min(24, Math.abs(st.speed) * 0.28);
   camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 5));
   camera.updateProjectionMatrix();
   void elapsed;
 }
 
-/**
- * Checks physical ramming collisions between local player and online room peers!
- * Launches victim dramatically into the sky and syncs impulse across the room.
- */
 function checkOnlinePeerCollisions(): void {
   const st = physics.state;
-  if (st.airborne) return;
+  if (st.airborne || duel.active) return;
 
   const now = performance.now();
   const mySpec = physics.getSpec();
@@ -1063,7 +1438,7 @@ function checkOnlinePeerCollisions(): void {
   for (const peer of multiplayer.peers.values()) {
     const lastHit = peerHitCooldown.get(peer.id) ?? 0;
     if (now - lastHit < 950) continue;
-    if (Math.abs(st.position.y - peer.pos.y) > 2.4) continue;
+    if (peer.onFoot) continue;
 
     const peerSpec = getVehicleSpec(peer.veh);
     const dx = peer.pos.x - st.position.x;
@@ -1079,19 +1454,16 @@ function checkOnlinePeerCollisions(): void {
     const toPeerX = dx / dist;
     const toPeerZ = dz / dist;
 
-    // How fast WE are closing into the peer vs peer closing into us!
     const myClosing = myVx * toPeerX + myVz * toPeerZ;
     const peerClosing = -(peerVx * toPeerX + peerVz * toPeerZ);
     const relVx = myVx - peerVx;
     const relVz = myVz - peerVz;
     const relSpeed = Math.hypot(relVx, relVz);
 
-    // Only launch peer if WE are actively ramming into them (so a parked victim never falsely launches the attacker!)
     if (myClosing < 2.8 || relSpeed < 3.5) continue;
 
     peerHitCooldown.set(peer.id, now);
 
-    // Direction from attacker -> victim, blended with attacker's high-speed travel vector!
     let dirX = toPeerX;
     let dirZ = toPeerZ;
     if (relSpeed > 4) {
@@ -1102,12 +1474,10 @@ function checkOnlinePeerCollisions(): void {
       dirZ /= dLen;
     }
 
-    // Mass ratio advantage: heavy truck/SUV/supercar sends a Cub into orbit!
     const massRatio = THREE.MathUtils.clamp(Math.sqrt(mySpec.mass / peerSpec.mass), 0.65, 2.35);
     const impactSpeed = Math.max(relSpeed, myClosing + Math.max(0, peerClosing));
     const power = THREE.MathUtils.clamp((impactSpeed / 15) * massRatio, 0.85, 2.8);
 
-    // Launch velocity for the victim!
     const horizLaunch = THREE.MathUtils.clamp(13 + impactSpeed * 0.95 * massRatio, 15, 56);
     const vertLaunch = THREE.MathUtils.clamp(11.0 + impactSpeed * 0.44 * massRatio, 12.0, 29);
 
@@ -1118,14 +1488,10 @@ function checkOnlinePeerCollisions(): void {
     const sx = (5.5 + power * 4.5) * spinDir;
     const sy = (4.0 + power * 3.5) * -spinDir;
     const sz = (6.5 + power * 5.0) * spinDir;
-
-    // Damage dealt to victim (heavy truck / ferry / heli deals massive durability damage!)
     const dmgDealt = Math.round(THREE.MathUtils.clamp((18 + impactSpeed * 0.9) * massRatio, 16, 75));
 
-    // 1. Send launch impulse + durability damage to victim across the room!
     multiplayer.sendPlayerHit(peer.id, peer.name, vx, vy, vz, sx, sy, sz, power, dmgDealt);
 
-    // 2. Instant local feedback (sparks, crash boom, camera shake, optimistic visual bump)
     const mid = new THREE.Vector3().addVectors(st.position, peer.pos).multiplyScalar(0.5);
     crashEffects.spawnImpact(mid, power);
     audio.playCrashImpact(power, false);
@@ -1135,10 +1501,10 @@ function checkOnlinePeerCollisions(): void {
     peer.targetPos.z += dirZ * 3.2;
     peer.airborne = true;
 
-    appendChatMessage('💥 狠狠撞飛', `你把 ${peer.name} 撞飛上天 (-${dmgDealt} 耐久)！！`);
-    showToast(`💥 BOOM！把 ${peer.name} 撞飛 (-${dmgDealt} 耐久)！`, 'ok');
+    awardCash(400, `撞飛 ${peer.name}`);
+    gtaWorld.addWantedStars(1);
+    updateGtaHudStatus();
 
-    // 3. Recoil durability damage to attacker (scaled inversely by mass)
     const inverseMass = THREE.MathUtils.clamp(Math.sqrt(peerSpec.mass / mySpec.mass), 0.45, 2.2);
     const selfDmg = Math.round(THREE.MathUtils.clamp((6 + impactSpeed * 0.32) * inverseMass, 5, 42));
     const selfRes = physics.applyDamage(selfDmg);
@@ -1180,14 +1546,11 @@ function checkTrafficSignalCompliance(prevS: number, currS: number): void {
       const lastWarn = crossedRedSet.get(inter.id) ?? 0;
       if (now - lastWarn > 8000) {
         crossedRedSet.set(inter.id, now);
-        showToast(`🚦 闖紅燈警告！${inter.name} 尚餘 ${inter.remainingSec} 秒`, 'warn');
+        showToast(`🚦 闖紅燈！${inter.name}`, 'warn');
       }
     }
   }
 }
-
-let wakeEmitAcc = 0;
-let smokeEmitAcc = 0;
 
 function animate(): void {
   requestAnimationFrame(animate);
@@ -1195,89 +1558,136 @@ function animate(): void {
   const elapsed = clock.elapsedTime;
   const nowMs = Date.now();
 
-  // 1. Update synchronized Tamsui traffic lights, living landmarks & AI street traffic
   signals.update(nowMs);
   scenery.update(elapsed, dt);
-  traffic.update(dt, physics.state.position, physics.state.s, physics.state.lateralOffset);
 
-  // 2. Update local vehicle physics OR Street Fighter on-foot combat!
+  const activePlayerPos = duel.active ? duel.pos : physics.state.position;
+  const activePlayerProj = route.findClosest(activePlayerPos, physics.state.s);
+  traffic.update(dt, activePlayerPos, activePlayerProj.sample.s, activePlayerProj.lateralOffset);
+
   const input = readInput();
   const prevS = physics.state.s;
   const spec = physics.getSpec();
-  if (!inLobby && !duel.active) {
-    const physRes = physics.update(dt, input, route, traffic.agents, elapsed);
-    if (physRes.justExploded) {
-      triggerLocalExplosion('耐久值歸零，當場炸成火球！！');
-    } else if (physRes.damageTaken > 0) {
-      crashEffects.spawnImpact(physics.state.position, 0.7);
-      audio.playCrashImpact(0.65, false);
-      camShake = Math.max(camShake, 0.55);
-      showToast(`⚠️ 車體受損 -${physRes.damageTaken} HP（剩餘 ${Math.round(physics.state.hp)}）`, 'warn');
-    }
-    if (physRes.landedBounce) {
-      crashEffects.spawnImpact(physics.state.position, 0.7);
-      audio.playCrashImpact(0.6, false);
-      camShake = Math.max(camShake, 0.65);
-    }
-    if (physRes.shouldRespawn) {
-      physics.repairFull();
-      const smp = route.sampleAtS(physics.state.s);
-      if (spec.category === 'boat') {
-        const ws = route.getWaterSpawnForLandmark(selectedSpawn);
-        physics.teleport(ws.pos, ws.yaw, physics.state.s, 0);
-      } else if (spec.category === 'heli') {
-        physics.teleport(smp.position.clone().add(new THREE.Vector3(0, 28, 0)), Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, 0);
+
+  if (inLobby) {
+    // Animate custom character idle breathing right next to vehicle in 3D Showroom!
+    duel.rig.applyPose('idle', 0, elapsed);
+  } else {
+    // Update GTA World Police Pursuits & Parked Boats
+    const inAirOrWater = !duel.active && (spec.category === 'heli' || spec.category === 'boat');
+    const gtaStep = gtaWorld.update(dt, elapsed, activePlayerPos, activePlayerProj.sample.s, inAirOrWater);
+    audio.updatePoliceSiren(gtaWorld.policeChasingClose, elapsed);
+
+    if (gtaStep.rammedByPolice) {
+      crashEffects.spawnImpact(activePlayerPos, 1.1);
+      audio.playCrashImpact(0.85, false);
+      camShake = Math.max(camShake, 0.85);
+      if (duel.active) {
+        duel.receiveLocalHit('淡水警網警車', '警車衝撞', 22, 6, 4, 6, false, multiplayer.nickname);
       } else {
-        const lane = spec.category === 'moto' ? LANE_MOTO_OUTBOUND : LANE_CAR_OUTBOUND;
-        physics.teleport(smp.position.clone().addScaledVector(smp.right, lane), Math.atan2(smp.tangent.x, smp.tangent.z), smp.s, lane);
-      }
-      showToast('🛠️ 載具已修復完畢，滿血重生！', 'ok');
-    }
-    checkOnlinePeerCollisions();
-    if (spec.category === 'moto' || spec.category === 'car') {
-      checkTrafficSignalCompliance(prevS, physics.state.s);
-    }
-
-    // Boat foamy water-wake trail!
-    if (spec.category === 'boat' && Math.abs(physics.state.speed) > 4.5 && !physics.state.destroyed) {
-      wakeEmitAcc += dt;
-      if (wakeEmitAcc > 0.06) {
-        wakeEmitAcc = 0;
-        crashEffects.spawnWaterWake(physics.state.position, physics.state.yaw);
+        const res = physics.applyDamage(20);
+        if (res.justExploded) {
+          triggerLocalExplosion('遭淡水警車圍捕撞爆！！');
+        } else {
+          showToast(`🚓 遭台灣警車撞擊 -20 耐久！快甩掉警網！`, 'warn');
+        }
       }
     }
 
-    // Low durability smoke / flames trail (< 45% HP or destroyed wreck!)
-    const hpRatio = physics.state.hp / Math.max(1, physics.state.maxHp);
-    if (hpRatio < 0.45 || physics.state.destroyed) {
-      smokeEmitAcc += dt;
-      if (smokeEmitAcc > (hpRatio < 0.22 || physics.state.destroyed ? 0.07 : 0.14)) {
-        smokeEmitAcc = 0;
-        crashEffects.spawnDamagePuff(physics.state.position, hpRatio < 0.22 || physics.state.destroyed);
+    if (gtaStep.escapedStars > 0) {
+      awardCash(gtaStep.escapedStars * 500, `甩掉 ${gtaStep.escapedStars}★ 淡水警網逃脫成功！`);
+      showCenterAnnounce('✅ 成功擺脫警網！', 1700);
+    }
+
+    // Update either Vehicle Physics OR On-Foot GTA/Street-Fighter Combat
+    if (!duel.active) {
+      const physRes = physics.update(dt, input, route, traffic.agents, elapsed);
+      if (physRes.justExploded) {
+        triggerLocalExplosion('耐久值歸零，當場炸成火球！！');
+      } else if (physRes.damageTaken > 0) {
+        crashEffects.spawnImpact(physics.state.position, 0.7);
+        audio.playCrashImpact(0.65, false);
+        camShake = Math.max(camShake, 0.55);
+        showToast(`⚠️ 車體受損 -${physRes.damageTaken} HP`, 'warn');
+        if (physRes.hitTraffic && physRes.damageTaken >= 18) {
+          gtaWorld.addWantedStars(1);
+        }
+      }
+      if (physRes.landedBounce) {
+        crashEffects.spawnImpact(physics.state.position, 0.7);
+        audio.playCrashImpact(0.6, false);
+        camShake = Math.max(camShake, 0.65);
+      }
+      if (physRes.shouldRespawn) {
+        physics.repairFull();
+        gtaWorld.clearWanted();
+        teleportToLandmark(selectedSpawn);
+        showToast('🛠️ 載具修復完成，滿血重生！', 'ok');
+      }
+      checkOnlinePeerCollisions();
+      if (spec.category === 'moto' || spec.category === 'car') {
+        checkTrafficSignalCompliance(prevS, physics.state.s);
+      }
+
+      if (spec.category === 'boat' && Math.abs(physics.state.speed) > 4.5 && !physics.state.destroyed) {
+        wakeEmitAcc += dt;
+        if (wakeEmitAcc > 0.06) {
+          wakeEmitAcc = 0;
+          crashEffects.spawnWaterWake(physics.state.position, physics.state.yaw);
+        }
+      }
+
+      const hpRatio = physics.state.hp / Math.max(1, physics.state.maxHp);
+      if (hpRatio < 0.45 || physics.state.destroyed) {
+        smokeEmitAcc += dt;
+        if (smokeEmitAcc > (hpRatio < 0.22 || physics.state.destroyed ? 0.07 : 0.14)) {
+          smokeEmitAcc = 0;
+          crashEffects.spawnDamagePuff(physics.state.position, hpRatio < 0.22 || physics.state.destroyed);
+        }
+      }
+      gtaInteractEl.classList.add('hidden');
+    } else {
+      // On-foot GTA interaction detector (show floating [F] prompt near any car/bike/heli/boat!)
+      currentInteractTarget = gtaWorld.findNearbyInteract(
+        duel.pos,
+        physics.state.position,
+        physics.state.yaw,
+        selectedVehicleId,
+        selectedColorHex,
+        selectedSecondaryHex,
+        traffic.agents
+      );
+      if (currentInteractTarget) {
+        gtaInteractEl.textContent = currentInteractTarget.label;
+        gtaInteractEl.classList.remove('hidden');
+      } else {
+        gtaInteractEl.classList.add('hidden');
       }
     }
+
+    // Update On-Foot Character + Hadouken Projectiles
+    const duelForward = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    const duelRight = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    duel.update(
+      dt,
+      elapsed,
+      {
+        forward: duelForward,
+        right: duelRight,
+        jump: keys.has('Space'),
+        block: keys.has('KeyB') || keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+      },
+      multiplayer.clientId,
+      multiplayer.nickname,
+      multiplayer.peers,
+      duelCamYaw
+    );
+    updateGtaHudStatus();
   }
-
-  // Update Street Fighter on-foot duel system & Hadouken projectiles!
-  const duelForward = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-  const duelRight = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-  duel.update(
-    dt,
-    elapsed,
-    {
-      forward: duelForward,
-      right: duelRight,
-      jump: keys.has('Space'),
-      block: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyB'),
-    },
-    multiplayer.clientId,
-    multiplayer.nickname,
-    multiplayer.peers,
-    duelCamYaw
-  );
   crashEffects.update(dt);
 
-  // 3. Apply physics state to local 3D vehicle visual (including Helicopter Rotors!)
+  // Apply transforms to local vehicle visual
   const st = physics.state;
   if (playerVisual.riderGroup && !inLobby) {
     playerVisual.riderGroup.visible = !duel.active && (st.airborne || cameraMode !== 'cockpit');
@@ -1291,45 +1701,25 @@ function animate(): void {
     playerVisual.mainRotor.rotation.y = spinA;
     if (playerVisual.tailRotor) playerVisual.tailRotor.rotation.x = spinA * 1.9;
   }
-
-  if (playerVisual.steeringGroup) {
-    playerVisual.steeringGroup.rotation.y = st.steerAngle;
-  }
+  if (playerVisual.steeringGroup) playerVisual.steeringGroup.rotation.y = st.steerAngle;
   if (playerVisual.frontWheelSteerL && playerVisual.frontWheelSteerR) {
     playerVisual.frontWheelSteerL.rotation.y = st.steerAngle;
     playerVisual.frontWheelSteerR.rotation.y = st.steerAngle;
   }
-  for (const w of playerVisual.spinWheels) {
-    w.rotation.x = st.wheelSpin;
-  }
-  for (const bm of playerVisual.brakeLights) {
-    bm.emissiveIntensity = st.braking ? 3.8 : 0.7;
-  }
-  for (const hm of playerVisual.headlightMats) {
-    hm.emissiveIntensity = st.lightsOn ? 2.6 : 0.35;
-  }
+  for (const w of playerVisual.spinWheels) w.rotation.x = st.wheelSpin;
+  for (const bm of playerVisual.brakeLights) bm.emissiveIntensity = st.braking ? 3.8 : 0.7;
+  for (const hm of playerVisual.headlightMats) hm.emissiveIntensity = st.lightsOn ? 2.6 : 0.35;
   if (playerVisual.headlightSpot) {
     playerVisual.headlightSpot.intensity = st.lightsOn ? (timeOfDay === 'night' ? 95 : 28) : 0;
   }
 
-  // 4. Engine / exhaust / wind / horn audio (idle off while on foot!)
   audio.update(st.rpm, input.throttle, st.speed, st.hornOn, !inLobby && !duel.active);
-
-  // 5. Multiplayer sync (vehicle + parked vehicle + on-foot Street Fighter!)
-  multiplayer.broadcastState(st, selectedVehicleId, selectedColorHex, selectedSecondaryHex, false, {
-    active: duel.active,
-    pos: duel.pos,
-    yaw: duel.yaw,
-    action: duel.action,
-    hp: duel.hp,
-  });
+  broadcastCurrentState(false);
   updateCamera(dt, elapsed);
-  multiplayer.update(dt, camera, duel.active ? duel.pos : st.position, !inLobby);
-
-  // 6. Environment update (water shimmer, Lover's Bridge LEDs, sun shadow anchor)
+  multiplayer.update(dt, camera, activePlayerPos, !inLobby);
   env.update(elapsed, camera.position);
 
-  // 7. HUD, Race Timer & Minimap updates
+  // HUD Updates
   if (!inLobby) {
     const kmh = Math.round(Math.abs(st.speed) * 3.6);
     hudSpeed.textContent = String(kmh);
@@ -1338,7 +1728,6 @@ function animate(): void {
     hudLean.textContent = st.airborne ? '🚀 AIR' : `${leanDeg}°`;
     hudRpm.textContent = `${Math.round(st.rpm).toLocaleString()} RPM`;
 
-    // Circular RPM arc progress (total arc length 310)
     const rpmFrac = THREE.MathUtils.clamp((st.rpm - 1200) / 7200, 0, 1);
     rpmArc.style.strokeDashoffset = String(310 * (1 - rpmFrac));
     rpmArc.style.stroke = rpmFrac > 0.85 ? '#ef4444' : rpmFrac > 0.62 ? '#facc15' : '#fb923c';
@@ -1348,7 +1737,6 @@ function animate(): void {
     indRight.classList.toggle('on', input.steer < -0.2);
     indBrake.classList.toggle('on', st.braking);
 
-    // Durability HP Bar HUD!
     const hpPct = Math.max(0, Math.min(100, (st.hp / Math.max(1, st.maxHp)) * 100));
     hudHpFill.style.width = `${hpPct}%`;
     hudHpText.textContent = st.destroyed
@@ -1357,9 +1745,11 @@ function animate(): void {
     hpPanelEl.classList.toggle('warn', hpPct < 60 && hpPct >= 30);
     hpPanelEl.classList.toggle('danger', hpPct < 30);
 
-    // Location zone HUD (shows altitude for Heli, river for Boat, road zone for Land!)
-    const zone = route.getZoneAtS(st.s);
-    if (spec.category === 'heli') {
+    const zone = route.getZoneAtS(activePlayerProj.sample.s);
+    if (duel.active) {
+      hudZone.textContent = `🚶 ${zone.name}`;
+      hudSubzone.textContent = `GTA 徒步模式 · 海拔 ${Math.round(duel.pos.y)}m`;
+    } else if (spec.category === 'heli') {
       hudZone.textContent = `🚁 淡水空域 · ${zone.name}`;
       hudSubzone.textContent = `飛行高度 ${Math.round(st.position.y)}m · 升降速 ${st.velY >= 0 ? '+' : ''}${Math.round(st.velY)} m/s`;
     } else if (spec.category === 'boat') {
@@ -1371,7 +1761,6 @@ function animate(): void {
       hudSubzone.textContent = `${zone.roadName} · 海拔 ${Math.round(st.position.y)}m`;
     }
 
-    // Race countdown & finish check
     if (raceState === 'countdown') {
       const remMs = raceStartTimestamp - nowMs;
       const remSec = Math.ceil(remMs / 1000);
@@ -1388,9 +1777,7 @@ function animate(): void {
       raceTimerEl.textContent = '00:00.00';
     } else if (raceState === 'running') {
       const stepDelta = route.signedDeltaS(prevS, st.s);
-      if (Math.abs(stepDelta) < 80) {
-        raceDistanceAccum += stepDelta;
-      }
+      if (Math.abs(stepDelta) < 80) raceDistanceAccum += stepDelta;
       const raceElapsed = nowMs - raceStartTimestamp;
       raceTimerEl.textContent = formatRaceTime(raceElapsed);
       const lapTarget = route.totalLength - 40;
@@ -1401,20 +1788,15 @@ function animate(): void {
         raceState = 'idle';
         document.getElementById('btn-start-race')!.classList.remove('active');
         showCenterAnnounce(`🏁 雙橋環河完賽！${formatRaceTime(raceElapsed)}`, 3600);
+        awardCash(5000, '14KM 環河賽冠軍獎金！');
         multiplayer.sendRaceFinish(raceElapsed);
       }
     }
 
-    // Refresh peer distance list every ~0.8s
-    peerListRefreshAcc += dt;
-    if (peerListRefreshAcc > 0.8) {
-      peerListRefreshAcc = 0;
-      if (multiplayer.peers.size > 0) renderPlayerList();
-    }
-
-    // Update Street Fighter Arcade 1v1 Duel HUD when on foot!
     if (duel.active) {
       const snap = duel.getHudSnapshot(multiplayer.nickname, multiplayer.peers);
+      // Only show dual top Street Fighter HP bar when actively fighting an online peer or AI rival!
+      sfTopBarEl.classList.toggle('hidden', !snap.hasOpponent);
       sfP1Name.textContent = snap.p1Name;
       sfP1HpNum.textContent = String(Math.round(snap.p1Hp));
       sfP1HpFill.style.width = `${Math.max(0, snap.p1Hp)}%`;
@@ -1433,7 +1815,13 @@ function animate(): void {
       }
     }
 
-    minimap.render(duel.active ? duel.pos : st.position, duel.active ? duel.yaw : st.yaw, signals, multiplayer.peers);
+    peerListRefreshAcc += dt;
+    if (peerListRefreshAcc > 0.8) {
+      peerListRefreshAcc = 0;
+      if (multiplayer.peers.size > 0) renderPlayerList();
+    }
+
+    minimap.render(activePlayerPos, duel.active ? duel.yaw : st.yaw, signals, multiplayer.peers);
   }
 
   renderer.render(scene, camera);

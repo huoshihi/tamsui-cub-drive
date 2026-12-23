@@ -23,6 +23,8 @@ export class EngineAudio {
   private hornOsc1: OscillatorNode | null = null;
   private hornOsc2: OscillatorNode | null = null;
   private hornGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
 
   private engineType: EngineAudioType = 'cub-single';
@@ -118,6 +120,18 @@ export class EngineAudio {
     this.hornOsc1 = h1;
     this.hornOsc2 = h2;
     this.hornGain = hGain;
+
+    // Taiwanese Police Siren oscillator (silent unless police are chasing!)
+    const sGain = ctx.createGain();
+    sGain.gain.value = 0;
+    const sOsc = ctx.createOscillator();
+    sOsc.type = 'triangle';
+    sOsc.frequency.value = 660;
+    sOsc.connect(sGain);
+    sGain.connect(master);
+    sOsc.start();
+    this.sirenOsc = sOsc;
+    this.sirenGain = sGain;
 
     this.initialized = true;
   }
@@ -321,6 +335,36 @@ export class EngineAudio {
     g.connect(this.masterGain);
     o.start(now);
     o.stop(now + 0.45);
+  }
+
+  public updatePoliceSiren(chasing: boolean, elapsed: number): void {
+    if (!this.initialized || !this.ctx || !this.sirenOsc || !this.sirenGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (chasing) {
+      // Iconic Taiwanese alternating hi-lo / wailing police siren!
+      const freq = 640 + Math.sin(elapsed * 5.2) * 240;
+      this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
+      this.sirenGain.gain.setTargetAtTime(0.16, now, 0.08);
+    } else {
+      this.sirenGain.gain.setTargetAtTime(0, now, 0.12);
+    }
+  }
+
+  public playCashChime(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    for (const [i, f] of [880, 1318.5].entries()) {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, now + i * 0.07);
+      g.gain.setValueAtTime(0.32, now + i * 0.07);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.25);
+      o.connect(g);
+      g.connect(this.masterGain);
+      o.start(now + i * 0.07);
+      o.stop(now + i * 0.07 + 0.26);
+    }
   }
 
   public playKoGong(): void {

@@ -8,6 +8,7 @@ import {
   VehicleVisual,
 } from '../types';
 import { getVehicleSpec } from '../config/vehicles';
+import { decodeAppearance } from '../config/character';
 import { buildPlayableVehicle } from '../vehicles/carBuilder';
 import { buildFighterModel, FighterRig } from '../fighter/fighterBuilder';
 import { MqttWsClient, MqttStatus } from './mqttWsClient';
@@ -18,6 +19,8 @@ export interface LocalFighterSyncState {
   yaw: number;
   action: FighterAction;
   hp: number;
+  appCode: string;
+  wanted: number;
 }
 
 export interface RemotePeer {
@@ -26,6 +29,8 @@ export interface RemotePeer {
   veh: VehicleId;
   color: string;
   secondary?: string;
+  appCode: string;
+  wanted: number;
   visual: VehicleVisual;
   fighterRig: FighterRig;
   onFoot: boolean;
@@ -175,6 +180,7 @@ export class MultiplayerManager {
       veh,
       col: color,
       sec: secondary,
+      app: fighter?.appCode,
       x: Math.round(phys.position.x * 100) / 100,
       y: Math.round(phys.position.y * 100) / 100,
       z: Math.round(phys.position.z * 100) / 100,
@@ -189,6 +195,7 @@ export class MultiplayerManager {
       air: phys.airborne ? 1 : 0,
       hp: Math.round((phys.hp / Math.max(1, phys.maxHp)) * 100),
       dead: phys.destroyed ? 1 : 0,
+      want: fighter?.wanted ?? 0,
       foot: fighter?.active ? 1 : 0,
       fx: fighter?.active ? Math.round(fighter.pos.x * 100) / 100 : undefined,
       fy: fighter?.active ? Math.round(fighter.pos.y * 100) / 100 : undefined,
@@ -403,7 +410,7 @@ export class MultiplayerManager {
       if (visual.headlightSpot) visual.headlightSpot.intensity = 0;
       this.scene.add(visual.root);
 
-      const fighterRig = buildFighterModel(pkt.col, true);
+      const fighterRig = buildFighterModel(pkt.app ? decodeAppearance(pkt.app) : pkt.col, true);
       fighterRig.root.visible = pkt.foot === 1;
       this.scene.add(fighterRig.root);
 
@@ -417,6 +424,8 @@ export class MultiplayerManager {
         veh: pkt.veh,
         color: pkt.col,
         secondary: pkt.sec,
+        appCode: pkt.app || '',
+        wanted: pkt.want ?? 0,
         visual,
         fighterRig,
         onFoot: pkt.foot === 1,
@@ -483,6 +492,11 @@ export class MultiplayerManager {
       peer.lightsOn = pkt.lgt === 1;
       peer.hornOn = pkt.hrn === 1;
       peer.airborne = pkt.air === 1;
+      if (pkt.app && pkt.app !== peer.appCode) {
+        peer.appCode = pkt.app;
+        peer.fighterRig.applyAppearance(decodeAppearance(pkt.app));
+      }
+      peer.wanted = pkt.want ?? 0;
       peer.hp = pkt.hp ?? 100;
       peer.dead = pkt.dead === 1;
       const nowFoot = pkt.foot === 1;
@@ -591,7 +605,8 @@ export class MultiplayerManager {
         peer.nameplateEl.style.display = 'flex';
         peer.nameplateEl.style.left = `${sx}px`;
         peer.nameplateEl.style.top = `${sy}px`;
-        const shortVeh = peer.onFoot ? '🥊單挑中' : getVehicleSpec(peer.veh).name.split(' ')[0];
+        const shortVeh = peer.onFoot ? '🚶徒步' : getVehicleSpec(peer.veh).name.split(' ')[0];
+        const starTxt = peer.wanted > 0 ? ` ${'★'.repeat(peer.wanted)}` : '';
         const hornIcon = peer.hornOn && !peer.onFoot ? ' 📯' : '';
         const statusBadge = peer.onFoot
           ? ` ❤️${peer.fighterHp}`
@@ -602,7 +617,7 @@ export class MultiplayerManager {
           : peer.hp < 98
           ? ` ❤️${peer.hp}%`
           : '';
-        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${hornIcon}${statusBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
+        peer.nameplateEl.innerHTML = `<span>${this.escapeHtml(peer.name)}${starTxt}${hornIcon}${statusBadge}</span><span class="peer-tag-veh">${shortVeh}</span><span class="peer-tag-dist">${dist}m</span>`;
       } else {
         peer.nameplateEl.style.display = 'none';
       }

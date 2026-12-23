@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>淡江馳騁｜淡水 Cub ＆ 街頭連線模擬賽車</title>
+  <title>淡江馳騁 GTA｜淡水開放世界多人連線</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
@@ -11,55 +11,99 @@
 <body>
   <div id="canvas-container"></div>
 
-  <!-- Showroom / Garage Lobby Overlay -->
+  <!-- GTA 3D Character Creator & Garage Lobby Overlay -->
   <div id="lobby-overlay" class="overlay-screen">
     <div class="lobby-header">
       <div class="brand-badge">
         <span class="brand-dot"></span>
-        <span>GREATER TAMSUI BAY · 13.8KM 陸海空全開放 · 雙大橋・沙崙・觀音山・淡江＆真理大學</span>
+        <span>GRAND THEFT TAMSUI ONLINE · 13.8KM 陸海空開放世界 · 雙大橋・淡大・真理・八里</span>
       </div>
-      <h1>淡江馳騁 <span class="title-sub">Tamsui Land · Sea · Air Online</span></h1>
-      <p class="subtitle">14款車／快艇／渡輪／直升機 · 110輛車流 · 玩家耐久值與爆炸系統 · 多人同房連線＆撞飛對決</p>
+      <h1>淡江馳騁 <span class="title-sub">GTA Tamsui Online</span></h1>
+      <p class="subtitle">自訂專屬 3D 角色 · 街頭搶車／停機坪偷直升機／開船出海 · 五星警網追逐 · 下車快打單挑</p>
     </div>
 
     <div class="lobby-layout">
+      <!-- LEFT PANEL: Character Creator + Personal Garage Switcher -->
       <div class="lobby-panel glass-card">
-        <div class="section-label">1. 選擇座駕 VEHICLE GARAGE</div>
-        <div class="category-tabs five-tabs">
-          <button class="cat-tab active" data-cat="all">全部 14</button>
-          <button class="cat-tab" data-cat="moto">🏍️ 機車</button>
-          <button class="cat-tab" data-cat="car">🚗 汽車</button>
-          <button class="cat-tab" data-cat="boat">🚤 船艇</button>
-          <button class="cat-tab" data-cat="heli">🚁 直升機</button>
-        </div>
-        <div id="vehicle-grid" class="vehicle-grid"></div>
-
-        <div class="vehicle-specs-box" id="vehicle-specs">
-          <div class="spec-head">
-            <strong id="spec-name">獵人幼獸 Trail Cub 125</strong>
-            <span id="spec-tag" class="spec-tag">CT-Style Scrambler</span>
-          </div>
-          <p id="spec-desc" class="spec-desc"></p>
-          <div class="spec-bars">
-            <div class="spec-row"><span>極速</span><div class="bar"><div id="bar-speed"></div></div></div>
-            <div class="spec-row"><span>加速</span><div class="bar"><div id="bar-accel"></div></div></div>
-            <div class="spec-row"><span>操控</span><div class="bar"><div id="bar-handling"></div></div></div>
-          </div>
+        <div class="studio-tabs">
+          <button class="studio-tab active" data-studio="character">👤 自訂角色</button>
+          <button class="studio-tab" data-studio="garage">🏍️ 個人座駕 (14)</button>
         </div>
 
-        <div class="section-label" style="margin-top:12px;">2. 車身塗裝 PAINT FINISH</div>
-        <div id="color-swatches" class="color-swatches"></div>
+        <!-- TAB A: 3D CHARACTER CREATOR -->
+        <div id="panel-character" class="studio-body">
+          <div class="char-top-row">
+            <span class="section-label" style="margin:0;">快速風格預設</span>
+            <button id="btn-rand-char" class="mini-pill-btn">🎲 隨機造型</button>
+          </div>
+          <div id="char-presets" class="pill-grid"></div>
+
+          <div class="section-label" style="margin-top:10px;">膚色 SKIN TONE</div>
+          <div id="char-skin-swatches" class="mini-swatches"></div>
+
+          <div class="section-label" style="margin-top:9px;">髮型 HAIRSTYLE &amp; 髮色</div>
+          <div id="char-hair-pills" class="pill-grid three"></div>
+          <div id="char-hair-colors" class="mini-swatches" style="margin-top:6px;"></div>
+
+          <div class="section-label" style="margin-top:9px;">頭部配件 ACCESSORY</div>
+          <div id="char-headgear-pills" class="pill-grid"></div>
+
+          <div class="section-label" style="margin-top:9px;">服裝風格 OUTFIT &amp; 配色</div>
+          <div id="char-outfit-pills" class="pill-grid three"></div>
+          <div class="dual-swatch-row">
+            <div>
+              <div class="tiny-label">上衣顏色</div>
+              <div id="char-top-colors" class="mini-swatches"></div>
+            </div>
+            <div>
+              <div class="tiny-label">褲子顏色</div>
+              <div id="char-pants-colors" class="mini-swatches"></div>
+            </div>
+          </div>
+
+          <div class="section-label" style="margin-top:9px;">體格 BUILD</div>
+          <div id="char-build-pills" class="pill-grid three"></div>
+        </div>
+
+        <!-- TAB B: VEHICLE GARAGE -->
+        <div id="panel-garage" class="studio-body hidden">
+          <div class="category-tabs five-tabs">
+            <button class="cat-tab active" data-cat="all">全部 14</button>
+            <button class="cat-tab" data-cat="moto">🏍️ 機車</button>
+            <button class="cat-tab" data-cat="car">🚗 汽車</button>
+            <button class="cat-tab" data-cat="boat">🚤 船艇</button>
+            <button class="cat-tab" data-cat="heli">🚁 直升機</button>
+          </div>
+          <div id="vehicle-grid" class="vehicle-grid"></div>
+
+          <div class="vehicle-specs-box" id="vehicle-specs">
+            <div class="spec-head">
+              <strong id="spec-name">獵人幼獸 Trail Cub 125</strong>
+              <span id="spec-tag" class="spec-tag">CT Hunter 風格</span>
+            </div>
+            <p id="spec-desc" class="spec-desc"></p>
+            <div class="spec-bars">
+              <div class="spec-row"><span>極速</span><div class="bar"><div id="bar-speed"></div></div></div>
+              <div class="spec-row"><span>加速</span><div class="bar"><div id="bar-accel"></div></div></div>
+              <div class="spec-row"><span>操控</span><div class="bar"><div id="bar-handling"></div></div></div>
+            </div>
+          </div>
+
+          <div class="section-label" style="margin-top:10px;">座駕塗裝 PAINT FINISH</div>
+          <div id="color-swatches" class="color-swatches"></div>
+        </div>
       </div>
 
       <div class="lobby-spacer">
-        <div class="showroom-hint">拖曳可 360° 欣賞車身建模 · Drag to inspect vehicle</div>
+        <div class="showroom-hint">拖曳可 360° 預覽角色＆座駕 · Drag to orbit 3D preview</div>
       </div>
 
+      <!-- RIGHT PANEL: Multiplayer Room, Spawn & GTA Launch -->
       <div class="lobby-panel glass-card lobby-right">
-        <div class="section-label">3. 線上房間 MULTIPLAYER ROOM</div>
+        <div class="section-label">線上房間 MULTIPLAYER ROOM</div>
         <div class="form-group">
-          <label for="input-nickname">車手暱稱</label>
-          <input id="input-nickname" type="text" maxlength="14" placeholder="淡江騎士" />
+          <label for="input-nickname">角色名稱</label>
+          <input id="input-nickname" type="text" maxlength="14" placeholder="淡江浪子" />
         </div>
         <div class="form-group">
           <label for="input-room">房間代碼（同代碼即可相見）</label>
@@ -69,7 +113,13 @@
           </div>
         </div>
 
-        <div class="section-label" style="margin-top:14px;">4. 淡水天色與出發點</div>
+        <div class="section-label" style="margin-top:11px;">開局方式 START STYLE</div>
+        <div class="start-mode-tabs" id="start-mode-tabs">
+          <button class="time-btn active" data-startmode="gta-foot">🚶 GTA 徒步開局</button>
+          <button class="time-btn" data-startmode="vehicle">🏍️ 直接乘車出發</button>
+        </div>
+
+        <div class="section-label" style="margin-top:11px;">淡水天色與空降地點</div>
         <div class="time-tabs" id="time-tabs">
           <button class="time-btn active" data-time="sunset">🌅 淡水夕陽</button>
           <button class="time-btn" data-time="day">☀️ 晴朗午後</button>
@@ -86,57 +136,66 @@
           <button class="spawn-btn" data-spawn="bali">🌴 八里左岸</button>
           <button class="spawn-btn" data-spawn="guanyin">🏔️ 觀音山頂</button>
           <button class="spawn-btn" data-spawn="guandu">🌉 關渡大橋</button>
-          <button class="spawn-btn" data-spawn="mangrove">🌿 關渡/紅樹林</button>
+          <button class="spawn-btn" data-spawn="mangrove">🌿 紅樹林</button>
         </div>
 
         <div class="controls-mini">
-          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動 · <kbd>Shift</kbd> 渦輪衝刺</div>
-          <div><kbd>Space</kbd> 煞車／<strong>直升機爬升</strong> · <kbd>Q</kbd>/<kbd>Ctrl</kbd> <strong>直升機下降</strong></div>
-          <div><kbd>C</kbd> 視角 · <kbd>L</kbd> 燈 · <kbd>F</kbd> <strong>下車單挑（快打旋風模式！）</strong> · <kbd>G</kbd> 換載具</div>
-          <div>🥊 <strong>下車後：[J]連拳 [K]旋風踢 [U]昇龍拳 [I]波動拳 [O]超必殺 [V]召喚AI！</strong></div>
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動／駕駛 · <kbd>Shift</kbd> 衝刺／渦輪</div>
+          <div><kbd>F</kbd> <strong>上車／下車／街頭搶車！</strong> · <kbd>G</kbd> <strong>GTA 手機叫車換裝</strong></div>
+          <div><kbd>Space</kbd> 跳躍／煞車／直升機爬升 · <kbd>Q</kbd> 直升機下降</div>
+          <div>🥊 徒步時：<kbd>J</kbd>連拳 <kbd>K</kbd>旋風踢 <kbd>U</kbd>昇龍 <kbd>I</kbd>波動 <kbd>O</kbd>超必殺 <kbd>V</kbd>單挑AI</div>
         </div>
 
         <button id="btn-start-drive" class="btn-primary">
-          <span>發動引擎・進入淡水街頭</span>
+          <span>進入淡水 GTA 開放世界</span>
           <span class="arrow">→</span>
         </button>
-        <div id="lobby-conn-status" class="conn-hint">支援跨裝置線上多人連線＆同機多分頁即時同步</div>
+        <div id="lobby-conn-status" class="conn-hint">同房多人即時同步自訂角色造型、搶車、爆炸與單挑！</div>
       </div>
     </div>
   </div>
 
-  <!-- In-Game HUD -->
+  <!-- In-Game GTA HUD -->
   <div id="hud" class="hud hidden">
-    <!-- Top Left: Location + Race Status + Signal Warning -->
+    <!-- Top Left: Location + Quick Mode Chips -->
     <div class="hud-top-left">
       <div class="location-pill glass-pill">
         <span class="loc-pin">📍</span>
         <div>
-          <div id="hud-zone" class="loc-zone">淡江大學・學府路</div>
-          <div id="hud-subzone" class="loc-sub">往 漁人碼頭 方向 · 海拔 42m</div>
+          <div id="hud-zone" class="loc-zone">淡江大學・山頂大學城</div>
+          <div id="hud-subzone" class="loc-sub">徒步自由探索 · 海拔 65m</div>
         </div>
       </div>
 
       <div class="mode-controls">
-        <button id="btn-toggle-foot" class="hud-chip fight-chip">🥊 下車單挑 (F)</button>
-        <button id="btn-start-race" class="hud-chip">🏁 14KM 雙橋環河大賽</button>
+        <button id="btn-toggle-foot" class="hud-chip fight-chip">🥊 上/下車 (F)</button>
+        <button id="btn-open-phone" class="hud-chip phone-chip">📱 手機叫車 (G)</button>
+        <button id="btn-open-garage" class="hud-chip">👤 角色造型</button>
+        <button id="btn-start-race" class="hud-chip">🏁 14KM 環河賽</button>
         <button id="btn-time-cycle" class="hud-chip">🌅 夕陽</button>
-        <button id="btn-cam-cycle" class="hud-chip">🎥 追尾視角</button>
-        <button id="btn-sound-toggle" class="hud-chip">🔊 音效開</button>
-        <button id="btn-open-garage" class="hud-chip">🔧 換車 / 船 / 直升機</button>
+        <button id="btn-cam-cycle" class="hud-chip">🎥 視角</button>
+        <button id="btn-sound-toggle" class="hud-chip">🔊 音效</button>
       </div>
 
       <div id="race-banner" class="race-banner hidden">
         <div class="race-title" id="race-title">淡江 ➔ 雙橋環河一圈 計時賽</div>
         <div class="race-timer" id="race-timer">00:00.00</div>
-        <div class="race-progress" id="race-progress">剩餘距離：8,000 m</div>
+        <div class="race-progress" id="race-progress">剩餘距離：13,800 m</div>
       </div>
 
       <div id="signal-toast" class="signal-toast hidden"></div>
     </div>
 
-    <!-- Top Right: Online Room & Players -->
+    <!-- Top Right: Classic GTA Cash + 5-Star Wanted Level + Online Room -->
     <div class="hud-top-right">
+      <div class="gta-status-bar glass-pill">
+        <div class="gta-cash-row">
+          <span id="hud-cash" class="gta-cash">$10,000</span>
+          <span id="hud-wanted-stars" class="gta-stars">☆☆☆☆☆</span>
+        </div>
+        <div id="hud-wanted-sub" class="gta-wanted-sub hidden">🚨 淡水警網追捕中！甩掉警車可消除通緝</div>
+      </div>
+
       <div class="room-card glass-pill">
         <div class="room-card-head">
           <div class="room-status-wrap">
@@ -154,7 +213,7 @@
         <div id="players-drawer" class="players-drawer">
           <div id="player-list" class="player-list"></div>
           <div class="warp-row">
-            <span class="warp-label">快速傳送：</span>
+            <span class="warp-label">GPS：</span>
             <button class="warp-btn" data-warp="tamkang">淡大</button>
             <button class="warp-btn" data-warp="oldstreet">老街</button>
             <button class="warp-btn" data-warp="aletheia">真理</button>
@@ -168,9 +227,9 @@
           </div>
           <div class="quick-chat-row">
             <button class="ping-btn" data-ping="集合囉！">🙋 集合</button>
-            <button class="ping-btn" data-ping="漁人碼頭看夕陽！">🌅 夕陽</button>
-            <button class="ping-btn" data-ping="等我一下！">⏳ 等我</button>
-            <button class="ping-btn" data-ping="衝呀！">🏍️ 衝呀</button>
+            <button class="ping-btn" data-ping="下車單挑！">🥊 單挑</button>
+            <button class="ping-btn" data-ping="警察來啦快逃！">🚓 快逃</button>
+            <button class="ping-btn" data-ping="衝淡江大橋！">🌉 衝橋</button>
           </div>
         </div>
       </div>
@@ -178,16 +237,17 @@
       <div id="chat-feed" class="chat-feed"></div>
     </div>
 
-    <!-- Center Countdown / Event Banner -->
+    <!-- Center Announcements & GTA Carjack / Interact Prompt -->
     <div id="center-announce" class="center-announce hidden"></div>
+    <div id="gta-interact-prompt" class="gta-interact-prompt hidden"></div>
 
-    <!-- STREET FIGHTER ARCADE 1v1 DUEL HUD (shown while on foot!) -->
+    <!-- STREET FIGHTER ARCADE 1v1 DUEL HUD (top dual HP bar auto-shows when opponent is near; action dock while on foot!) -->
     <div id="duel-hud" class="duel-hud hidden">
-      <div class="sf-top-bar">
+      <div id="sf-top-bar" class="sf-top-bar hidden">
         <div class="sf-fighter-side sf-p1">
           <div class="sf-name-row">
             <span class="sf-badge p1">1P</span>
-            <span id="sf-p1-name" class="sf-name">淡江騎士</span>
+            <span id="sf-p1-name" class="sf-name">淡江浪子</span>
             <span id="sf-p1-hp-num" class="sf-hp-num">100</span>
           </div>
           <div class="sf-hp-outer">
@@ -228,11 +288,29 @@
           <button class="sf-btn hot" id="sf-btn-shoryuken"><kbd>U</kbd> 昇龍拳</button>
           <button class="sf-btn cyan" id="sf-btn-hadouken"><kbd>I</kbd> 波動拳</button>
           <button class="sf-btn super" id="sf-btn-super"><kbd>O</kbd> 超必殺</button>
-          <button class="sf-btn" id="sf-btn-ai"><kbd>V</kbd> 召喚AI單挑</button>
-          <button class="sf-btn back" id="sf-btn-board"><kbd>F</kbd> 上車</button>
+          <button class="sf-btn" id="sf-btn-ai"><kbd>V</kbd> 召喚單挑AI</button>
+          <button class="sf-btn back" id="sf-btn-board"><kbd>F</kbd> 搶車/上車</button>
         </div>
-        <div class="sf-sub-hint">WASD 走位 · Space 跳躍 · Shift 格擋防禦（減傷 75%）· 同房好友按 F 下車即自動進入 1v1 單挑！</div>
+        <div class="sf-sub-hint">WASD 走位 · Shift 衝刺／格擋 · Space 跳躍 · 靠近任何路邊車或行駛車輛按 F 即可搶車！</div>
       </div>
+    </div>
+
+    <!-- GTA SMARTPHONE OVERLAY (Press G or click 📱 手機) -->
+    <div id="gta-phone" class="gta-phone glass-card hidden">
+      <div class="phone-notch">
+        <span>📶 淡江電信 5G</span>
+        <span id="phone-clock">17:30</span>
+        <button id="btn-close-phone" class="phone-close">✕</button>
+      </div>
+      <div class="phone-title">📱 淡水 GTA 智慧手機</div>
+      <div class="phone-quick-actions">
+        <button id="phone-clear-wanted" class="phone-act-btn">👮 賄賂消星 (-$500)</button>
+        <button id="phone-repair" class="phone-act-btn">🛠️ 緊急修車 (-$200)</button>
+        <button id="phone-edit-char" class="phone-act-btn">👤 角色換裝</button>
+        <button id="phone-summon-ai" class="phone-act-btn">🥊 呼叫街頭單挑</button>
+      </div>
+      <div class="section-label" style="margin:8px 0 6px;">🚗 呼叫技師送車到身旁（免費即時空投）</div>
+      <div id="phone-vehicle-list" class="phone-vehicle-list"></div>
     </div>
 
     <!-- Bottom Left: Live Tamsui Minimap -->
@@ -241,7 +319,7 @@
         <canvas id="minimap-canvas" width="210" height="210"></canvas>
         <div class="minimap-legend">
           <span><i class="dot-self"></i>你</span>
-          <span><i class="dot-peer"></i>同房車友</span>
+          <span><i class="dot-peer"></i>同房玩家</span>
           <span><i class="dot-sig"></i>紅綠燈</span>
         </div>
       </div>
@@ -289,7 +367,7 @@
       </div>
     </div>
 
-    <!-- Mobile Touch Controls (auto-shown on coarse pointer) -->
+    <!-- Mobile Touch Controls -->
     <div id="touch-controls" class="touch-controls">
       <div class="touch-left">
         <button class="touch-btn" id="touch-left">◀</button>

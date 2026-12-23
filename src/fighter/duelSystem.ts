@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FighterAction } from '../types';
+import { CharacterAppearance, FighterAction } from '../types';
+import { DEFAULT_APPEARANCE } from '../config/character';
 import { buildFighterModel, FighterRig } from './fighterBuilder';
 import { TamsuiRoute } from '../world/tamsuiRoute';
 import { CrashEffects } from '../effects/crashEffects';
@@ -38,6 +39,7 @@ export interface DuelInput {
   right: number;   // -1..1
   jump: boolean;
   block: boolean;
+  sprint: boolean;
 }
 
 interface AiRivalState {
@@ -102,11 +104,11 @@ export class StreetDuelSystem {
     private effects: CrashEffects,
     private audio: EngineAudio
   ) {
-    this.rig = buildFighterModel('#c92a22', false);
+    this.rig = buildFighterModel(DEFAULT_APPEARANCE, false);
     this.rig.root.visible = false;
     scene.add(this.rig.root);
 
-    const aiRig = buildFighterModel('#1d4ed8', true);
+    const aiRig = buildFighterModel({ ...DEFAULT_APPEARANCE, topColor: '#1d4ed8', headgear: 'headband', headgearColor: '#38bdf8', outfit: 'gi' }, true);
     aiRig.root.visible = false;
     scene.add(aiRig.root);
 
@@ -125,6 +127,10 @@ export class StreetDuelSystem {
       decisionTimer: 0,
       koTimer: 0,
     };
+  }
+
+  public applyAppearance(app: CharacterAppearance): void {
+    this.rig.applyAppearance(app);
   }
 
   public setAccentColor(hex: string): void {
@@ -529,14 +535,16 @@ export class StreetDuelSystem {
           this.actionDur = 0;
         }
       } else {
-        // Free movement / blocking / jumping when not locked in an attack animation!
-        if (input.block && onGround) {
+        // Free GTA walking/sprinting/blocking/jumping when not locked in an attack animation!
+        const wantsBlock = input.block && (oppPos !== null || (Math.abs(input.forward) < 0.1 && Math.abs(input.right) < 0.1));
+        if (wantsBlock && onGround) {
           this.action = 'block';
           this.vel.x *= 0.8;
           this.vel.z *= 0.8;
         } else {
-          const moveSpeed = 7.4;
-          // Camera-relative movement so WASD always feels super natural in both 2.5D side-duel cam & roaming!
+          const isSprinting = input.sprint && !oppPos;
+          const moveSpeed = isSprinting ? 12.6 : 7.6;
+          // Camera-relative movement so WASD always feels super natural in both GTA 3rd-person roam & 2.5D duel!
           const camFwdX = Math.sin(cameraYaw);
           const camFwdZ = Math.cos(cameraYaw);
           const camRightX = -camFwdZ;
@@ -554,7 +562,7 @@ export class StreetDuelSystem {
             if (!oppPos) {
               this.yaw = Math.atan2(nx, nz);
             }
-            if (onGround) this.action = 'walk';
+            if (onGround) this.action = isSprinting ? 'sprint' : 'walk';
           } else {
             this.vel.x *= Math.max(0, 1 - 12 * clampedDt);
             this.vel.z *= Math.max(0, 1 - 12 * clampedDt);
@@ -562,7 +570,7 @@ export class StreetDuelSystem {
           }
 
           if (input.jump && onGround) {
-            this.vel.y = 9.2;
+            this.vel.y = 9.4;
             this.action = 'jump';
             this.audio.playFightWhoosh(1.3);
           }

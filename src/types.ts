@@ -120,9 +120,27 @@ export interface VehiclePhysicsState {
   lateralOffset: number;
 }
 
+export type HairStyle = 'spiky' | 'bob' | 'ponytail' | 'mohawk' | 'afro' | 'cap';
+export type HeadgearType = 'headband' | 'sunglasses' | 'helmet' | 'headphones' | 'none';
+export type OutfitStyle = 'jacket' | 'hoodie' | 'suit' | 'gi' | 'tank';
+export type BodyBuild = 'slim' | 'normal' | 'heavy';
+
+export interface CharacterAppearance {
+  skin: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  headgear: HeadgearType;
+  headgearColor: string;
+  outfit: OutfitStyle;
+  topColor: string;
+  pantsColor: string;
+  build: BodyBuild;
+}
+
 export type FighterAction =
   | 'idle'
   | 'walk'
+  | 'sprint'
   | 'jump'
   | 'block'
   | 'punch1'
@@ -141,6 +159,7 @@ export interface RemotePlayerPacket {
   veh: VehicleId;
   col: string;
   sec?: string;
+  app?: string; // encoded CharacterAppearance!
   x: number;
   y: number;
   z: number;
@@ -155,7 +174,8 @@ export interface RemotePlayerPacket {
   air?: number;
   hp?: number;
   dead?: number;
-  // On-foot Street Fighter duel sync
+  want?: number;
+  // On-foot GTA / Street Fighter sync
   foot?: number;
   fx?: number;
   fy?: number;
